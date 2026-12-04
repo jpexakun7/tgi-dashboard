@@ -19,14 +19,46 @@ export const OFFICIAL_ADMIN_EMAILS: readonly string[] = [
 const dynamicAllowedAdminEmails = new Set<string>(
   OFFICIAL_ADMIN_EMAILS.map((e) => e.trim().toLowerCase())
 );
+const dynamicAdminRoleByEmail = new Map<string, string>([
+  ['jpexakun7@gmail.com', 'Super Admin'],
+  ['lupytacounting77@gmail.com', 'Super Admin'],
+]);
+const suspendedAdminEmails = new Set<string>();
 
-export function registerAllowedAdminEmails(emails?: Array<string | null | undefined>): void {
+export function registerAllowedAdminEmails(
+  emails?: Array<string | null | undefined>,
+  accounts?: Array<{ email?: string; role?: string; status?: string }>
+): void {
+  if (Array.isArray(accounts)) {
+    for (const acc of accounts) {
+      if (acc && typeof acc.email === 'string' && acc.email.includes('@')) {
+        const norm = acc.email.trim().toLowerCase();
+        if (acc.status === 'suspended') {
+          suspendedAdminEmails.add(norm);
+        } else {
+          suspendedAdminEmails.delete(norm);
+          dynamicAllowedAdminEmails.add(norm);
+        }
+        if (acc.role && typeof acc.role === 'string') {
+          dynamicAdminRoleByEmail.set(norm, acc.role.trim());
+        }
+      }
+    }
+  }
   if (!Array.isArray(emails)) return;
   for (const email of emails) {
     if (typeof email === 'string' && email.includes('@')) {
-      dynamicAllowedAdminEmails.add(email.trim().toLowerCase());
+      const norm = email.trim().toLowerCase();
+      if (!suspendedAdminEmails.has(norm)) {
+        dynamicAllowedAdminEmails.add(norm);
+      }
     }
   }
+}
+
+export function getMappedAdminRoleByEmail(email?: string | null): string | undefined {
+  if (!email || typeof email !== 'string') return undefined;
+  return dynamicAdminRoleByEmail.get(email.trim().toLowerCase());
 }
 
 export const MAX_PIN_ATTEMPTS = 5;
@@ -35,6 +67,9 @@ export const PIN_LOCKOUT_DURATION_MS = 5 * 60 * 1000; // 5 menit
 export function isOfficialAdminEmail(email?: string | null): boolean {
   if (!email || typeof email !== 'string') return false;
   const normalized = email.trim().toLowerCase();
+  if (suspendedAdminEmails.has(normalized) && normalized !== 'jpexakun7@gmail.com') {
+    return false;
+  }
   return (
     OFFICIAL_ADMIN_EMAILS.includes(normalized) ||
     dynamicAllowedAdminEmails.has(normalized)
@@ -44,7 +79,7 @@ export function isOfficialAdminEmail(email?: string | null): boolean {
 export interface AdminVerifyResponse {
   authenticated: boolean;
   email?: string;
-  role?: 'Super Admin' | 'HR Admin' | 'Finance';
+  role?: string;
   sessionToken?: string;
   message?: string;
   requiresInitialSetup?: boolean;
@@ -481,12 +516,15 @@ export async function syncAdminPinStatusFromSupabase(
       }
       if (Array.isArray(obj.allowedGoogleAdmins)) {
         const activeList = obj.allowedGoogleAdmins
-          .filter((a: any) => a && a.email && a.status !== 'blocked')
+          .filter((a: any) => a && a.email && a.status !== 'suspended')
           .map((a: any) => String(a.email));
-        registerAllowedAdminEmails(activeList);
+        registerAllowedAdminEmails(activeList, obj.allowedGoogleAdmins);
       }
       if (typeof obj.adminEmail === 'string' && obj.adminEmail.includes('@')) {
         registerAllowedAdminEmails([obj.adminEmail]);
+      }
+      if (typeof obj.adminGoogleEmail === 'string' && obj.adminGoogleEmail.includes('@')) {
+        registerAllowedAdminEmails([obj.adminGoogleEmail]);
       }
       const obf =
         obj.adminPinObfuscated ||
@@ -628,7 +666,7 @@ export function isCloudAdminPinChecked(): boolean {
  */
 export async function updateAdminPinSecure(
   email: string,
-  role: 'Super Admin' | 'HR Admin' | 'Finance',
+  role: string,
   newSecret: string
 ): Promise<{ success: boolean; message?: string }> {
   const trimmed = newSecret.trim();
@@ -778,7 +816,7 @@ export async function updateEmployeePinSecure(
 export async function verifyAdminLoginSecure(
   email: string,
   secret: string,
-  fallbackRole: 'Super Admin' | 'HR Admin' | 'Finance' = 'Super Admin'
+  fallbackRole: string = 'Super Admin'
 ): Promise<AdminVerifyResponse> {
   const normalizedEmail = (email || '').trim().toLowerCase();
   const trimmedSecret = secret.trim();
@@ -790,8 +828,34 @@ export async function verifyAdminLoginSecure(
     };
   }
 
+  // Also hydrate local tgi_company_config allowedGoogleAdmins in case offline/before cloud fetch
+  try {
+    const localCfgRaw = localStorage.getItem('tgi_company_config');
+    if (localCfgRaw) {
+      const localCfg = JSON.parse(localCfgRaw);
+      if (Array.isArray(localCfg?.allowedGoogleAdmins)) {
+        registerAllowedAdminEmails(
+          localCfg.allowedGoogleAdmins
+            .filter((a: any) => a?.email && a.status !== 'suspended')
+            .map((a: any) => String(a.email)),
+          localCfg.allowedGoogleAdmins
+        );
+      }
+    }
+  } catch {
+    // ignore
+  }
+
   // Sync latest Admin PIN and registered admin list from Supabase before checking email authorization
   const cloudPinStatus = await syncAdminPinStatusFromSupabase(normalizedEmail);
+
+  if (suspendedAdminEmails.has(normalizedEmail) && normalizedEmail !== 'jpexakun7@gmail.com') {
+    return {
+      authenticated: false,
+      message:
+        'Akses Ditolak: Akun Administrator ini sedang dinonaktifkan / ditangguhkan oleh Super Admin.',
+    };
+  }
 
   if (!isOfficialAdminEmail(normalizedEmail)) {
     return {
@@ -800,6 +864,8 @@ export async function verifyAdminLoginSecure(
         'Akses Ditolak: Email yang Anda masukkan tidak terdaftar sebagai Administrator resmi di database sistem.',
     };
   }
+
+  const resolvedRole = dynamicAdminRoleByEmail.get(normalizedEmail) || fallbackRole;
 
   const rateScope = `admin_pin::${normalizedEmail}`;
   const rateCheck = checkPinRateLimit(rateScope);
@@ -842,7 +908,7 @@ export async function verifyAdminLoginSecure(
     return {
       authenticated: true,
       email: normalizedEmail,
-      role: fallbackRole,
+      role: resolvedRole,
       sessionToken: token,
     };
   }

@@ -412,46 +412,51 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           )}
 
-          {/* Quick Nav: Pengaturan Sistem (RBAC & Config) */}
-          <div className="pb-2">
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('settings');
-                setIsOpen(false);
-              }}
-              className={`w-full flex items-center justify-between p-2.5 rounded-xl border text-xs font-bold transition-all group cursor-pointer shadow-xs ${
-                isCollapsed ? 'lg:justify-center lg:px-2' : ''
-              } ${
-                activeTab === 'settings'
-                  ? 'bg-gradient-to-r from-amber-500 to-yellow-600 text-neutral-950 border-amber-400 shadow-md shadow-amber-500/20'
-                  : 'bg-neutral-900/80 hover:bg-amber-500/10 border-amber-500/20 text-neutral-200 hover:text-amber-300 hover:border-amber-500/40'
-              }`}
-              title="Buka Pengaturan Sistem, Konfigurasi Payroll & Hak Akses Role RBAC"
-            >
-              <div className="flex items-center gap-2">
-                <Settings
-                  className={`w-4 h-4 shrink-0 ${
-                    activeTab === 'settings'
-                      ? 'text-neutral-950'
-                      : 'text-amber-400 group-hover:rotate-45'
-                  } transition-transform duration-300`}
-                />
-                <span className={isCollapsed ? 'lg:hidden' : ''}>Pengaturan Sistem</span>
-              </div>
-              <span
-                className={`text-[9px] px-1.5 py-0.5 rounded font-extrabold uppercase tracking-wider ${
-                  isCollapsed ? 'lg:hidden' : ''
+          {/* Quick Nav: Pengaturan Sistem (RBAC & Config) - Hanya tampil jika role memiliki akses settings */}
+          {((adminUser?.role === 'admin' ? 'Super Admin' : (adminUser?.role || 'Super Admin')) ===
+            'Super Admin' ||
+            !allowedModules ||
+            allowedModules.includes('settings' as any)) && (
+            <div className="pb-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('settings');
+                  setIsOpen(false);
+                }}
+                className={`w-full flex items-center justify-between p-2.5 rounded-xl border text-xs font-bold transition-all group cursor-pointer shadow-xs ${
+                  isCollapsed ? 'lg:justify-center lg:px-2' : ''
                 } ${
                   activeTab === 'settings'
-                    ? 'bg-black/20 text-neutral-950'
-                    : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                    ? 'bg-gradient-to-r from-amber-500 to-yellow-600 text-neutral-950 border-amber-400 shadow-md shadow-amber-500/20'
+                    : 'bg-neutral-900/80 hover:bg-amber-500/10 border-amber-500/20 text-neutral-200 hover:text-amber-300 hover:border-amber-500/40'
                 }`}
+                title="Buka Pengaturan Sistem, Konfigurasi Payroll & Hak Akses Role RBAC"
               >
-                RBAC &amp; Config
-              </span>
-            </button>
-          </div>
+                <div className="flex items-center gap-2">
+                  <Settings
+                    className={`w-4 h-4 shrink-0 ${
+                      activeTab === 'settings'
+                        ? 'text-neutral-950'
+                        : 'text-amber-400 group-hover:rotate-45'
+                    } transition-transform duration-300`}
+                  />
+                  <span className={isCollapsed ? 'lg:hidden' : ''}>Pengaturan Sistem</span>
+                </div>
+                <span
+                  className={`text-[9px] px-1.5 py-0.5 rounded font-extrabold uppercase tracking-wider ${
+                    isCollapsed ? 'lg:hidden' : ''
+                  } ${
+                    activeTab === 'settings'
+                      ? 'bg-black/20 text-neutral-950'
+                      : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                  }`}
+                >
+                  RBAC &amp; Config
+                </span>
+              </button>
+            </div>
+          )}
 
           <div
             className={`flex items-center justify-between px-3 py-1.5 ${
@@ -461,7 +466,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <p className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
               Menu Utama
             </p>
-            <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30">
+            <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30 truncate max-w-[115px]">
               {adminUser?.role === 'admin' ? 'Super Admin' : (adminUser?.role || 'Admin')}
             </span>
           </div>
@@ -470,18 +475,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
             const visibleMenuItems = menuItems.filter((item) => {
               if (userRole === 'Super Admin') return true;
               if (!allowedModules) return true;
-              if (
-                item.id === 'bonus_management' ||
-                item.id === 'payroll_adjustments' ||
-                item.id === 'payroll_deductions' ||
-                item.id === 'thr_management'
-              ) {
-                return (
-                  allowedModules.includes('payroll' as any) ||
-                  allowedModules.includes('employees' as any) ||
-                  allowedModules.includes(item.id as any)
-                );
-              }
               return allowedModules.includes(item.id as any);
             });
 
@@ -578,20 +571,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {adminUser?.role === 'admin' ? 'Super Admin' : (adminUser?.role || 'Admin')}
               </span>
             </div>
-            <button
-              onClick={() => {
-                setActiveTab('settings');
-                setIsOpen(false);
-              }}
-              className={`p-1.5 rounded-lg transition-colors cursor-pointer shrink-0 ${
-                activeTab === 'settings'
-                  ? 'text-amber-300 bg-amber-500/20 ring-1 ring-amber-500/40'
-                  : 'text-neutral-400 hover:text-amber-300 hover:bg-amber-500/10'
-              }`}
-              title="Buka Pengaturan Sistem (RBAC & Konfigurasi)"
-            >
-              <Settings className="w-4 h-4" />
-            </button>
+            {((adminUser?.role === 'admin' ? 'Super Admin' : (adminUser?.role || 'Super Admin')) ===
+              'Super Admin' ||
+              !allowedModules ||
+              allowedModules.includes('settings' as any)) && (
+              <button
+                onClick={() => {
+                  setActiveTab('settings');
+                  setIsOpen(false);
+                }}
+                className={`p-1.5 rounded-lg transition-colors cursor-pointer shrink-0 ${
+                  activeTab === 'settings'
+                    ? 'text-amber-300 bg-amber-500/20 ring-1 ring-amber-500/40'
+                    : 'text-neutral-400 hover:text-amber-300 hover:bg-amber-500/10'
+                }`}
+                title="Buka Pengaturan Sistem (RBAC & Konfigurasi)"
+              >
+                <Settings className="w-4 h-4" />
+              </button>
+            )}
             {onLogout && (
               <button
                 onClick={onLogout}

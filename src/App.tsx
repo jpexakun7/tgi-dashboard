@@ -208,6 +208,8 @@ import {
   clearAllAuthSessions,
   sanitizeEmployeesListForStorage,
   hydrateEmployeesListFromStorage,
+  registerAllowedAdminEmails,
+  getMappedAdminRoleByEmail,
 } from './services/authSecurityService';
 import { supabase } from './lib/supabase';
 
@@ -812,70 +814,16 @@ export default function App() {
         if (!parsed.rolePermissions) {
           parsed.rolePermissions = initialCompanyConfig.rolePermissions;
         } else {
-          // Ensure settings and roles_management are in allowedModules for each role
-          Object.keys(parsed.rolePermissions).forEach((key) => {
-            const roleConf = parsed.rolePermissions[key];
-            if (roleConf && Array.isArray(roleConf.allowedModules)) {
-              if (!roleConf.allowedModules.includes('settings')) {
-                roleConf.allowedModules.push('settings');
-              }
-              if (!roleConf.allowedModules.includes('roles_management')) {
-                roleConf.allowedModules.push('roles_management');
-              }
-              if (
-                (key === 'Super Admin' ||
-                  key === 'HR & Payroll Admin' ||
-                  key === 'Finance & Reimbursement') &&
-                !roleConf.allowedModules.includes('cash_advance')
-              ) {
-                roleConf.allowedModules.push('cash_advance');
-              }
-              if (
-                (key === 'Super Admin' ||
-                  key === 'HR & Payroll Admin' ||
-                  key === 'Operations Manager') &&
-                !roleConf.allowedModules.includes('work_shifts')
-              ) {
-                roleConf.allowedModules.push('work_shifts');
-              }
-              if (
-                (key === 'Super Admin' ||
-                  key === 'HR & Payroll Admin' ||
-                  key === 'Finance & Reimbursement' ||
-                  key === 'Operations Manager') &&
-                !roleConf.allowedModules.includes('part_time_payroll')
-              ) {
-                roleConf.allowedModules.push('part_time_payroll');
-              }
-              if (
-                (key === 'Super Admin' ||
-                  key === 'HR & Payroll Admin' ||
-                  key === 'Finance & Reimbursement' ||
-                  key === 'Operations Manager') &&
-                !roleConf.allowedModules.includes('bonus_management')
-              ) {
-                roleConf.allowedModules.push('bonus_management');
-              }
-              if (
-                (key === 'Super Admin' ||
-                  key === 'HR & Payroll Admin' ||
-                  key === 'Finance & Reimbursement' ||
-                  key === 'Operations Manager') &&
-                !roleConf.allowedModules.includes('payroll_adjustments')
-              ) {
-                roleConf.allowedModules.push('payroll_adjustments');
-              }
-              if (
-                (key === 'Super Admin' ||
-                  key === 'HR & Payroll Admin' ||
-                  key === 'Finance & Reimbursement' ||
-                  key === 'Operations Manager') &&
-                !roleConf.allowedModules.includes('payroll_deductions')
-              ) {
-                roleConf.allowedModules.push('payroll_deductions');
-              }
+          // Ensure Super Admin always retains settings and roles_management access
+          const superAdminConf = parsed.rolePermissions['Super Admin'];
+          if (superAdminConf && Array.isArray(superAdminConf.allowedModules)) {
+            if (!superAdminConf.allowedModules.includes('settings')) {
+              superAdminConf.allowedModules.push('settings');
             }
-          });
+            if (!superAdminConf.allowedModules.includes('roles_management')) {
+              superAdminConf.allowedModules.push('roles_management');
+            }
+          }
         }
         if (!parsed.workShifts || !Array.isArray(parsed.workShifts) || parsed.workShifts.length === 0) {
           parsed.workShifts = DEFAULT_WORK_SHIFTS;
@@ -1873,6 +1821,7 @@ export default function App() {
     employeeId?: string;
     unlockAdmin?: boolean;
     adminEmail?: string;
+    adminRole?: string;
   }) => {
     setIsWebPinUnlocked(true);
     try {
@@ -1882,35 +1831,50 @@ export default function App() {
     }
 
     if (options.unlockAdmin) {
-      const targetEmail =
+      const targetEmail = (
         options.adminEmail ||
         adminUser?.email ||
         companyConfig.adminGoogleEmail ||
-        'jpexakun7@gmail.com';
+        'jpexakun7@gmail.com'
+      )
+        .trim()
+        .toLowerCase();
       markAdminSessionVerified(targetEmail);
       setIsAdminUnlocked(true);
       const matchedAdm = (companyConfig.allowedGoogleAdmins || []).find(
-        (a) => a.email.toLowerCase() === targetEmail.toLowerCase()
+        (a) => a.email.trim().toLowerCase() === targetEmail
       );
-      if (matchedAdm) {
-        const nextAdminUser: GoogleAdminUser = {
-          id: matchedAdm.id,
-          email: matchedAdm.email,
-          name: matchedAdm.name,
-          picture: matchedAdm.avatarUrl,
-          role: matchedAdm.role,
-          lastLogin: new Date().toLocaleTimeString('id-ID', {
-            hour: '2-digit',
-            minute: '2-digit',
-          }),
-          phone: matchedAdm.phone,
-        };
-        setAdminUser(nextAdminUser);
-        try {
-          localStorage.setItem('tgi_admin_google_user', JSON.stringify(nextAdminUser));
-        } catch (e) {
-          console.error(e);
-        }
+      const matchedEmp = employees.find(
+        (e) => (e.email || '').trim().toLowerCase() === targetEmail
+      );
+      const resolvedRole =
+        matchedAdm?.role ||
+        options.adminRole ||
+        getMappedAdminRoleByEmail(targetEmail) ||
+        'Super Admin';
+      const nextAdminUser: GoogleAdminUser = {
+        id: matchedAdm?.id || `gadmin-${Date.now()}`,
+        email: matchedAdm?.email || targetEmail,
+        name:
+          matchedAdm?.name ||
+          matchedEmp?.fullName ||
+          targetEmail.split('@')[0].replace(/[._-]/g, ' '),
+        picture:
+          matchedAdm?.avatarUrl ||
+          matchedEmp?.avatarUrl ||
+          `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(targetEmail)}`,
+        role: resolvedRole,
+        lastLogin: new Date().toLocaleTimeString('id-ID', {
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+        phone: matchedAdm?.phone || matchedEmp?.phone,
+      };
+      setAdminUser(nextAdminUser);
+      try {
+        localStorage.setItem('tgi_admin_google_user', JSON.stringify(nextAdminUser));
+      } catch (e) {
+        console.error(e);
       }
       setDashboardMode('admin');
     } else {
@@ -2781,6 +2745,39 @@ export default function App() {
               ),
             };
           });
+          if (Array.isArray(cloudCompanyConfig.allowedGoogleAdmins)) {
+            const activeEmails = cloudCompanyConfig.allowedGoogleAdmins
+              .filter((a) => a?.email && a.status === 'active')
+              .map((a) => a.email);
+            registerAllowedAdminEmails(
+              activeEmails,
+              cloudCompanyConfig.allowedGoogleAdmins.map((a) => ({
+                email: a.email,
+                role: a.role,
+                status: a.status,
+              }))
+            );
+            setAdminUser((prevUser) => {
+              if (!prevUser?.email) return prevUser;
+              const matched = cloudCompanyConfig.allowedGoogleAdmins?.find(
+                (a) => a.email.trim().toLowerCase() === prevUser.email.trim().toLowerCase()
+              );
+              if (matched && matched.role !== prevUser.role) {
+                const syncedUser: GoogleAdminUser = {
+                  ...prevUser,
+                  role: matched.role,
+                  name: matched.name || prevUser.name,
+                };
+                try {
+                  localStorage.setItem('tgi_admin_google_user', JSON.stringify(syncedUser));
+                } catch {
+                  // ignore
+                }
+                return syncedUser;
+              }
+              return prevUser;
+            });
+          }
         }
 
         // 8. Clean up local states (reviews, cashAdvances, assetLogs, notifications) so they only reference valid real employees
@@ -5712,28 +5709,95 @@ export default function App() {
 
   // Compute current user role and allowed modules from companyConfig.rolePermissions
   const currentRole = (adminUser?.role === 'admin' ? 'Super Admin' : (adminUser?.role || 'Super Admin')) as GoogleAdminRole;
-  
+
+  // Keep allowed admin email registry & current adminUser role synced with companyConfig.allowedGoogleAdmins
+  useEffect(() => {
+    const admins = companyConfig.allowedGoogleAdmins || [];
+    if (admins.length > 0) {
+      const activeEmails = admins
+        .filter((a) => a?.email && a.status === 'active')
+        .map((a) => a.email);
+      registerAllowedAdminEmails(
+        activeEmails,
+        admins.map((a) => ({
+          email: a.email,
+          role: a.role,
+          status: a.status,
+        }))
+      );
+    }
+  }, [companyConfig.allowedGoogleAdmins]);
+
   const getRolePermissionConfig = (role: string): RolePermissionConfig | undefined => {
     if (!companyConfig.rolePermissions) return undefined;
-    if (companyConfig.rolePermissions[role as GoogleAdminRole]) {
-      return companyConfig.rolePermissions[role as GoogleAdminRole];
+    // 1. Direct exact key match
+    if (companyConfig.rolePermissions[role]) {
+      return companyConfig.rolePermissions[role];
     }
-    const rLower = role.toLowerCase();
+    const rLower = role.trim().toLowerCase();
+    // 2. Case-insensitive exact key match (critical for custom roles like "Lead HR", "Staff Payroll", "Admin Absensi")
     for (const [key, perm] of Object.entries(companyConfig.rolePermissions)) {
-      const kLower = key.toLowerCase();
-      if (rLower === kLower) return perm;
-      if (rLower.includes('hr') && kLower.includes('hr')) return perm;
-      if (rLower.includes('finan') && kLower.includes('finan')) return perm;
-      if (
-        (rLower.includes('operat') || rLower.includes('lead') || rLower.includes('supervis')) &&
-        (kLower.includes('operat') || kLower.includes('lead') || kLower.includes('supervis'))
-      ) {
+      if (key.trim().toLowerCase() === rLower) {
         return perm;
       }
-      if (
-        (rLower.includes('view') || rLower.includes('audit')) &&
-        (kLower.includes('view') || kLower.includes('audit'))
-      ) {
+    }
+    // 3. Check granularRoles if custom role was defined there
+    if (Array.isArray(companyConfig.granularRoles)) {
+      const matchedGranular = companyConfig.granularRoles.find(
+        (gr) => gr.roleName.trim().toLowerCase() === rLower
+      );
+      if (matchedGranular) {
+        const mp = matchedGranular.modulePermissions;
+        const granAllowed: DashboardModule[] = ['overview'];
+        if (mp?.employees?.view) granAllowed.push('employees', 'assets');
+        if (mp?.payroll?.view) {
+          granAllowed.push(
+            'payroll',
+            'part_time_payroll',
+            'thr_management',
+            'payroll_adjustments',
+            'payroll_deductions',
+            'bonus_management',
+            'tax_bpjs'
+          );
+        }
+        if (mp?.leave_overtime?.view) {
+          granAllowed.push('attendance', 'work_shifts', 'leave', 'overtime');
+        }
+        if (mp?.cash_advance?.view) {
+          granAllowed.push('reimbursement', 'cash_advance');
+        }
+        if (mp?.kpi_performance?.view) {
+          granAllowed.push('performance_review', 'kpi_performance', 'reports');
+        }
+        if (mp?.audit_trail?.view) {
+          granAllowed.push('audit_logs');
+        }
+        if (mp?.system_settings?.view) {
+          granAllowed.push('roles_management', 'settings');
+        }
+        return {
+          role: matchedGranular.roleName,
+          isCustom: true,
+          isAllowedToLogin: true,
+          description: matchedGranular.description,
+          allowedModules: Array.from(new Set(granAllowed)),
+          canApproveLeave: Boolean(mp?.leave_overtime?.approve),
+          canApproveOvertime: Boolean(mp?.leave_overtime?.approve),
+          canApproveReimbursement: Boolean(mp?.cash_advance?.approve),
+          canEditEmployees: Boolean(mp?.employees?.edit),
+          canRunPayroll: Boolean(mp?.payroll?.edit),
+          canEditCompanySettings: Boolean(mp?.system_settings?.edit),
+        };
+      }
+    }
+    // 4. Legacy alias fallback only when role is not a registered key
+    for (const [key, perm] of Object.entries(companyConfig.rolePermissions)) {
+      const kLower = key.toLowerCase();
+      if (rLower === 'hr manager' && kLower.includes('hr')) return perm;
+      if (rLower === 'finance / payroll admin' && kLower.includes('finan')) return perm;
+      if (rLower === 'division lead / supervisor' && kLower.includes('operat')) return perm;
+      if ((rLower.includes('view') || rLower.includes('audit')) && (kLower.includes('view') || kLower.includes('audit'))) {
         return perm;
       }
     }
@@ -5744,41 +5808,16 @@ export default function App() {
   const userAllowedModules: DashboardModule[] | undefined =
     currentRole === 'Super Admin'
       ? undefined
-      : (() => {
-          const base = [...(rolePerm?.allowedModules || ['overview', 'reports'])];
-          if (
-            currentRole === 'HR & Payroll Admin' ||
-            currentRole === 'Finance & Reimbursement' ||
-            currentRole === 'Operations Manager' ||
-            base.includes('payroll') ||
-            base.includes('employees')
-          ) {
-            if (!base.includes('bonus_management')) base.push('bonus_management');
-            if (!base.includes('payroll_adjustments')) base.push('payroll_adjustments');
-            if (!base.includes('payroll_deductions')) base.push('payroll_deductions');
-            if (!base.includes('thr_management')) base.push('thr_management');
-            if (!base.includes('part_time_payroll')) base.push('part_time_payroll');
-          }
-          return base;
-        })();
+      : [...(rolePerm?.allowedModules || ['overview'])];
 
-  // Redirect if current tab is restricted for this role
+  // Redirect if current tab is restricted ("Tutup") for this role
   useEffect(() => {
-    if (adminUser && currentRole !== 'Super Admin' && userAllowedModules && userAllowedModules.length > 0) {
-      // Never block settings, roles_management, bonus_management, payroll_adjustments, payroll_deductions, thr_management, or part_time_payroll for admin dashboard users
-      if (
-        activeTab === 'settings' ||
-        activeTab === 'roles_management' ||
-        activeTab === 'bonus_management' ||
-        activeTab === 'payroll_adjustments' ||
-        activeTab === 'payroll_deductions' ||
-        activeTab === 'thr_management' ||
-        activeTab === 'part_time_payroll'
-      ) {
-        return;
-      }
-      if (!userAllowedModules.includes(activeTab)) {
-        setActiveTab(userAllowedModules[0]);
+    if (adminUser && currentRole !== 'Super Admin' && userAllowedModules) {
+      if (!userAllowedModules.includes(activeTab as DashboardModule)) {
+        const fallbackTab = (userAllowedModules[0] || 'overview') as ActiveTab;
+        if (activeTab !== fallbackTab) {
+          setActiveTab(fallbackTab);
+        }
       }
     }
   }, [adminUser, currentRole, userAllowedModules, activeTab]);
@@ -6091,6 +6130,39 @@ export default function App() {
                 </div>
               }
             >
+            {currentRole !== 'Super Admin' &&
+            userAllowedModules &&
+            !userAllowedModules.includes(activeTab as DashboardModule) ? (
+              <div className="bg-white rounded-2xl border border-rose-200 p-8 sm:p-10 text-center max-w-xl mx-auto my-10 shadow-sm space-y-4">
+                <div className="w-14 h-14 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center mx-auto font-black text-xl">
+                  !
+                </div>
+                <div className="space-y-1.5">
+                  <span className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                    RBAC Access Enforcement
+                  </span>
+                  <h2 className="text-lg font-bold text-slate-900">
+                    Akses Modul Dibatasi untuk Role "{currentRole}"
+                  </h2>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Akun Anda (<strong className="font-mono">{adminUser?.email}</strong>) terdaftar dengan role{' '}
+                    <strong>{currentRole}</strong>. Modul ini berstatus <strong>Tutup</strong> pada matriks Hak Akses &amp; Role (RBAC). Hubungi Super Admin apabila Anda memerlukan otorisasi ke halaman ini.
+                  </p>
+                </div>
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setActiveTab(((userAllowedModules[0] as ActiveTab) || 'overview'))
+                    }
+                    className="px-4 py-2.5 bg-gradient-to-r from-amber-500 to-yellow-600 hover:from-amber-400 hover:to-yellow-500 text-neutral-950 font-bold rounded-xl text-xs shadow-sm cursor-pointer"
+                  >
+                    Kembali ke Modul yang Diizinkan
+                  </button>
+                </div>
+              </div>
+            ) : (
+            <>
             {activeTab === 'overview' && (
               <DashboardOverview
                 employees={employees}
@@ -6419,7 +6491,29 @@ export default function App() {
                 onSendNotification={sendNotification}
                 adminUser={adminUser}
                 companyConfig={companyConfig}
-                onUpdateConfig={(newConfig) => setCompanyConfig(newConfig)}
+                employees={employees}
+                onUpdateConfig={(newConfig) => {
+                  setCompanyConfig(newConfig);
+                  void upsertCompanyConfigToSupabase(newConfig);
+                  if (adminUser) {
+                    const matched = newConfig.allowedGoogleAdmins?.find(
+                      (a) => a.email.trim().toLowerCase() === adminUser.email.trim().toLowerCase()
+                    );
+                    if (matched && matched.role !== adminUser.role) {
+                      const updatedUser: GoogleAdminUser = {
+                        ...adminUser,
+                        name: matched.name || adminUser.name,
+                        role: matched.role,
+                      };
+                      setAdminUser(updatedUser);
+                      try {
+                        localStorage.setItem('tgi_admin_google_user', JSON.stringify(updatedUser));
+                      } catch {
+                        // ignore
+                      }
+                    }
+                  }
+                }}
                 onSwitchAdminUserRole={handleSwitchAdminUserRole}
               />
             )}
@@ -6554,6 +6648,8 @@ export default function App() {
                 onSwitchAdminUserRole={handleSwitchAdminUserRole}
                 onOpenSupabaseModal={() => setIsSupabaseModalOpen(true)}
               />
+            )}
+            </>
             )}
             </Suspense>
           </main>

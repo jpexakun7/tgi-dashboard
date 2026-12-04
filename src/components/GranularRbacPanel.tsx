@@ -28,12 +28,19 @@ import {
 import {
   ActivityActionType,
   ActivityCategory,
+  CompanyConfig,
   GoogleAdminUser,
   GranularRolePermission,
   ModulePermission,
   PermissionAction,
+  RolePermissionConfig,
   SystemModuleKey,
 } from '../types';
+import { initialRolePermissions } from '../mockData';
+import {
+  deriveAllowedModulesFromGranularRole,
+  STANDARD_ROLE_DESCRIPTORS,
+} from './RoleModuleVisibilityPanel';
 
 export const SYSTEM_MODULES: {
   key: SystemModuleKey;
@@ -233,25 +240,112 @@ interface GranularRbacPanelProps {
   ) => void;
   onSendNotification?: (notif: any) => void;
   adminUser?: GoogleAdminUser | null;
+  companyConfig?: CompanyConfig;
+  onUpdateConfig?: (newConfig: CompanyConfig) => void;
 }
+
+const STANDARD_ROLE_SET = new Set(STANDARD_ROLE_DESCRIPTORS.map((r) => r.role));
+const BUILTIN_GRANULAR_NAMES = new Set([
+  'Super Admin',
+  'HR Manager',
+  'Finance / Payroll Admin',
+  'Division Lead / Supervisor',
+  'Viewer / Auditor',
+  'Employee (Staf Biasa)',
+]);
 
 export function GranularRbacPanel({
   onLogAudit,
   onSendNotification,
   adminUser,
+  companyConfig,
+  onUpdateConfig,
 }: GranularRbacPanelProps) {
-  const [roles, setRoles] = useState<GranularRolePermission[]>(() => {
-    try {
-      const saved = localStorage.getItem('tgi_granular_rbac_roles_v1');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+  const buildInitialGranularRoles = (cfg?: CompanyConfig): GranularRolePermission[] => {
+    let baseList: GranularRolePermission[] = DEFAULT_GRANULAR_ROLES;
+    if (cfg?.granularRoles && Array.isArray(cfg.granularRoles) && cfg.granularRoles.length > 0) {
+      baseList = [...cfg.granularRoles];
+    } else {
+      try {
+        const saved = localStorage.getItem('tgi_granular_rbac_roles_v1');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) baseList = parsed;
+        }
+      } catch (e) {
+        console.error('Failed to parse granular RBAC roles', e);
       }
-    } catch (e) {
-      console.error('Failed to parse granular RBAC roles', e);
     }
-    return DEFAULT_GRANULAR_ROLES;
-  });
+
+    // Merge any custom role from companyConfig.rolePermissions into granular list
+    if (cfg?.rolePermissions) {
+      Object.entries(cfg.rolePermissions).forEach(([roleKey, perm]) => {
+        if (STANDARD_ROLE_SET.has(roleKey)) return;
+        const alreadyExists = baseList.some(
+          (g) => g.roleName.trim().toLowerCase() === roleKey.trim().toLowerCase()
+        );
+        if (!alreadyExists) {
+          const mods = perm.allowedModules || [];
+          const hasEmp = mods.includes('employees');
+          const hasPay =
+            mods.includes('payroll') ||
+            mods.includes('part_time_payroll') ||
+            mods.includes('thr_management') ||
+            mods.includes('payroll_adjustments') ||
+            mods.includes('payroll_deductions') ||
+            mods.includes('bonus_management') ||
+            mods.includes('tax_bpjs');
+          const hasLeaveOt =
+            mods.includes('attendance') ||
+            mods.includes('work_shifts') ||
+            mods.includes('leave') ||
+            mods.includes('overtime');
+          const hasCash = mods.includes('cash_advance') || mods.includes('reimbursement');
+          const hasKpi =
+            mods.includes('performance_review') ||
+            mods.includes('kpi_performance') ||
+            mods.includes('reports') ||
+            mods.includes('assets');
+          const hasAudit = mods.includes('audit_logs');
+          const hasSettings = mods.includes('roles_management') || mods.includes('settings');
+
+          baseList.push({
+            roleId: `role_${roleKey.toLowerCase().replace(/[^a-z0-9]/g, '_')}`,
+            roleName: roleKey,
+            description: perm.description || `Peran kustom ${roleKey}`,
+            badgeColor:
+              perm.badgeColor || 'bg-indigo-100 text-indigo-800 border-indigo-200',
+            userCount:
+              (cfg.allowedGoogleAdmins || []).filter(
+                (a) => a.role.toLowerCase() === roleKey.toLowerCase()
+              ).length || 0,
+            isCustom: true,
+            modulePermissions: {
+              employees: { view: hasEmp, create: hasEmp, edit: hasEmp, delete: false, approve: false, export: hasEmp },
+              payroll: { view: hasPay, create: hasPay, edit: hasPay, delete: false, approve: false, export: hasPay },
+              leave_overtime: { view: hasLeaveOt, create: hasLeaveOt, edit: hasLeaveOt, delete: false, approve: hasLeaveOt, export: hasLeaveOt },
+              cash_advance: { view: hasCash, create: hasCash, edit: hasCash, delete: false, approve: false, export: hasCash },
+              kpi_performance: { view: hasKpi, create: hasKpi, edit: hasKpi, delete: false, approve: false, export: hasKpi },
+              audit_trail: { view: hasAudit, create: false, edit: false, delete: false, approve: false, export: hasAudit },
+              system_settings: { view: hasSettings, create: false, edit: hasSettings, delete: false, approve: false, export: false },
+            },
+          });
+        }
+      });
+    }
+
+    return baseList;
+  };
+
+  const [roles, setRoles] = useState<GranularRolePermission[]>(() =>
+    buildInitialGranularRoles(companyConfig)
+  );
+
+  useEffect(() => {
+    if (companyConfig) {
+      setRoles(buildInitialGranularRoles(companyConfig));
+    }
+  }, [companyConfig]);
 
   const [selectedRoleId, setSelectedRoleId] = useState<string>('hr_manager');
   const [viewMode, setViewMode] = useState<'editor' | 'matrix'>('editor');
@@ -363,16 +457,65 @@ export function GranularRbacPanel({
     setHasUnsavedChanges(true);
   };
 
-  // Save changes to storage & trigger audit trail
-  const handleSaveConfiguration = () => {
+  // Sync granular roles to companyConfig.rolePermissions & Supabase
+  const syncGranularRolesToCompanyConfig = (
+    nextGranularRoles: GranularRolePermission[],
+    removedRoleName?: string
+  ) => {
     try {
-      localStorage.setItem('tgi_granular_rbac_roles_v1', JSON.stringify(roles));
+      localStorage.setItem('tgi_granular_rbac_roles_v1', JSON.stringify(nextGranularRoles));
     } catch (e) {
       console.error('Failed to save granular RBAC', e);
     }
 
+    if (!companyConfig || !onUpdateConfig) return;
+
+    const nextRolePerms: Record<string, RolePermissionConfig> = {
+      ...initialRolePermissions,
+      ...(companyConfig.rolePermissions || {}),
+    };
+
+    if (removedRoleName && !STANDARD_ROLE_SET.has(removedRoleName)) {
+      delete nextRolePerms[removedRoleName];
+    }
+
+    for (const gRole of nextGranularRoles) {
+      const rName = (gRole.roleName || '').trim();
+      if (!rName) continue;
+      if (BUILTIN_GRANULAR_NAMES.has(rName) && !gRole.isCustom) continue;
+
+      const existing = nextRolePerms[rName];
+      const derivedMods = deriveAllowedModulesFromGranularRole(gRole);
+      nextRolePerms[rName] = {
+        role: rName,
+        shortLabel: existing?.shortLabel || (rName.length > 18 ? rName.slice(0, 18) : rName),
+        badgeColor: gRole.badgeColor || existing?.badgeColor || 'bg-indigo-100 text-indigo-800 border-indigo-200',
+        isCustom: true,
+        isAllowedToLogin: true,
+        allowedModules: existing?.allowedModules?.length ? existing.allowedModules : derivedMods,
+        canApproveLeave: Boolean(gRole.modulePermissions?.leave_overtime?.approve),
+        canApproveOvertime: Boolean(gRole.modulePermissions?.leave_overtime?.approve),
+        canApproveReimbursement: Boolean(gRole.modulePermissions?.cash_advance?.approve),
+        canEditEmployees: Boolean(gRole.modulePermissions?.employees?.edit),
+        canRunPayroll: Boolean(gRole.modulePermissions?.payroll?.create),
+        canEditCompanySettings: Boolean(gRole.modulePermissions?.system_settings?.edit),
+        description: gRole.description || existing?.description || `Peran kustom ${rName}`,
+      };
+    }
+
+    onUpdateConfig({
+      ...companyConfig,
+      rolePermissions: nextRolePerms,
+      granularRoles: nextGranularRoles,
+    });
+  };
+
+  // Save changes to storage, Supabase & trigger audit trail
+  const handleSaveConfiguration = () => {
+    syncGranularRolesToCompanyConfig(roles);
+
     setHasUnsavedChanges(false);
-    triggerToast('Konfigurasi Matriks RBAC berhasil disimpan & disinkronkan ke seluruh sistem!');
+    triggerToast('Konfigurasi Matriks RBAC berhasil disimpan permanen ke Supabase & disinkronkan ke seluruh sistem!');
 
     if (onLogAudit) {
       onLogAudit(
@@ -408,8 +551,9 @@ export function GranularRbacPanel({
       isDanger: false,
       onConfirm: () => {
         setRoles(DEFAULT_GRANULAR_ROLES);
-        setHasUnsavedChanges(true);
-        triggerToast('Matriks telah dikembalikan ke pengaturan standar. Klik Simpan untuk menerapkan.');
+        syncGranularRolesToCompanyConfig(DEFAULT_GRANULAR_ROLES);
+        setHasUnsavedChanges(false);
+        triggerToast('Matriks telah dikembalikan ke pengaturan standar & disimpan ke Supabase.');
         setConfirmDialog(null);
       },
     });
@@ -441,7 +585,8 @@ export function GranularRbacPanel({
     setRoles(updated);
     setSelectedRoleId(newId);
     setIsAddRoleModalOpen(false);
-    setHasUnsavedChanges(true);
+    setHasUnsavedChanges(false);
+    syncGranularRolesToCompanyConfig(updated);
     setNewRoleForm({
       roleName: '',
       description: '',
@@ -449,7 +594,7 @@ export function GranularRbacPanel({
       cloneFromRoleId: 'division_lead',
     });
 
-    triggerToast(`Role baru "${newRole.roleName}" berhasil ditambahkan.`);
+    triggerToast(`Role baru "${newRole.roleName}" berhasil ditambahkan ke matriks & disimpan ke Supabase!`);
 
     if (onLogAudit) {
       onLogAudit(
@@ -478,21 +623,21 @@ export function GranularRbacPanel({
   // Save edit role metadata
   const handleSaveEditRole = (e: React.FormEvent) => {
     e.preventDefault();
-    setRoles((prev) =>
-      prev.map((r) =>
-        r.roleId === selectedRoleId
-          ? {
-              ...r,
-              roleName: editRoleForm.roleName.trim(),
-              description: editRoleForm.description.trim(),
-              badgeColor: editRoleForm.badgeColor,
-            }
-          : r
-      )
+    const updated = roles.map((r) =>
+      r.roleId === selectedRoleId
+        ? {
+            ...r,
+            roleName: editRoleForm.roleName.trim(),
+            description: editRoleForm.description.trim(),
+            badgeColor: editRoleForm.badgeColor,
+          }
+        : r
     );
+    setRoles(updated);
+    syncGranularRolesToCompanyConfig(updated);
     setIsEditRoleModalOpen(false);
-    setHasUnsavedChanges(true);
-    triggerToast(`Informasi role "${editRoleForm.roleName}" berhasil diperbarui.`);
+    setHasUnsavedChanges(false);
+    triggerToast(`Informasi role "${editRoleForm.roleName}" berhasil diperbarui & disimpan ke Supabase.`);
   };
 
   // Delete custom role
@@ -509,10 +654,12 @@ export function GranularRbacPanel({
       message: `Hapus role "${target.roleName}" secara permanen?`,
       isDanger: true,
       onConfirm: () => {
-        setRoles((prev) => prev.filter((r) => r.roleId !== roleId));
+        const updated = roles.filter((r) => r.roleId !== roleId);
+        setRoles(updated);
+        syncGranularRolesToCompanyConfig(updated, target.roleName);
         setSelectedRoleId('hr_manager');
-        setHasUnsavedChanges(true);
-        triggerToast(`Role "${target.roleName}" telah dihapus.`);
+        setHasUnsavedChanges(false);
+        triggerToast(`Role "${target.roleName}" telah dihapus dari matriks & Supabase.`);
         setConfirmDialog(null);
 
         if (onLogAudit) {

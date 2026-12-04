@@ -1014,44 +1014,61 @@ export const Header: React.FC<HeaderProps> = ({
                     </p>
                   </div>
 
-                  <div className="p-1 space-y-0.5">
-                    {[
-                      {
-                        role: 'Super Admin',
-                        label: 'Super Admin',
-                        desc: 'Akses penuh tanpa batas (15 Modul)',
-                        badge: 'Root',
-                        badgeColor: 'bg-purple-100 text-purple-800',
-                      },
-                      {
-                        role: 'HR & Payroll Admin',
-                        label: 'HR & Payroll Admin (HR)',
-                        desc: 'Personalia, Cuti, Lembur & Presensi',
-                        badge: 'HR',
-                        badgeColor: 'bg-blue-100 text-blue-800',
-                      },
-                      {
-                        role: 'Finance & Reimbursement',
-                        label: 'Finance & Reimbursement (Finance)',
-                        desc: 'Payroll, Pajak TER, Kasbon & Aset',
-                        badge: 'Finance',
-                        badgeColor: 'bg-amber-100 text-amber-800',
-                      },
-                      {
-                        role: 'Operations Manager',
-                        label: 'Operations Manager (Operations)',
-                        desc: 'Operasional Gudang, Presensi & KPI',
-                        badge: 'Ops',
-                        badgeColor: 'bg-amber-100 text-amber-800',
-                      },
-                      {
-                        role: 'Viewer / Auditor',
-                        label: 'Viewer / Auditor (Auditor)',
-                        desc: 'Read-only Laporan, KPI & Audit Trail',
-                        badge: 'Audit',
-                        badgeColor: 'bg-slate-100 text-slate-800',
-                      },
-                    ].map((item) => {
+                  <div className="p-1 space-y-0.5 max-h-80 overflow-y-auto">
+                    {(() => {
+                      const defaultRoles = [
+                        {
+                          role: 'Super Admin',
+                          label: 'Super Admin',
+                          desc: 'Akses penuh tanpa batas (22 Modul)',
+                          badge: 'Root',
+                          badgeColor: 'bg-purple-100 text-purple-800',
+                        },
+                        {
+                          role: 'HR & Payroll Admin',
+                          label: 'HR & Payroll Admin (HR)',
+                          desc: 'Personalia, Cuti, Lembur & Presensi',
+                          badge: 'HR',
+                          badgeColor: 'bg-blue-100 text-blue-800',
+                        },
+                        {
+                          role: 'Finance & Reimbursement',
+                          label: 'Finance & Reimbursement (Finance)',
+                          desc: 'Payroll, Pajak TER, Kasbon & Aset',
+                          badge: 'Finance',
+                          badgeColor: 'bg-amber-100 text-amber-800',
+                        },
+                        {
+                          role: 'Operations Manager',
+                          label: 'Operations Manager (Operations)',
+                          desc: 'Operasional Gudang, Presensi & KPI',
+                          badge: 'Ops',
+                          badgeColor: 'bg-amber-100 text-amber-800',
+                        },
+                        {
+                          role: 'Viewer / Auditor',
+                          label: 'Viewer / Auditor (Auditor)',
+                          desc: 'Read-only Laporan, KPI & Audit Trail',
+                          badge: 'Audit',
+                          badgeColor: 'bg-slate-100 text-slate-800',
+                        },
+                      ];
+                      const seen = new Set(defaultRoles.map((r) => r.role));
+                      const customRolesFromConfig = Object.entries(
+                        companyConfig?.rolePermissions || {}
+                      )
+                        .filter(([key]) => !seen.has(key))
+                        .map(([key, perm]) => ({
+                          role: key,
+                          label: key,
+                          desc:
+                            perm.description ||
+                            `${(perm.allowedModules || []).length} modul diizinkan`,
+                          badge: perm.shortLabel || 'Custom',
+                          badgeColor: 'bg-indigo-100 text-indigo-800',
+                        }));
+                      return [...defaultRoles, ...customRolesFromConfig];
+                    })().map((item) => {
                       const isCurrent =
                         (adminUser.role === 'admin' ? 'Super Admin' : adminUser.role) === item.role;
                       return (
@@ -1091,7 +1108,7 @@ export const Header: React.FC<HeaderProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        onNavigateTab('settings');
+                        onNavigateTab('roles_management');
                         setShowRoleDropdown(false);
                       }}
                       className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 hover:underline cursor-pointer"

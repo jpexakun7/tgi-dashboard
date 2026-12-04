@@ -38,6 +38,7 @@ interface WebPinGatekeeperProps {
     unlockAdmin?: boolean;
     adminEmail?: string;
     sessionToken?: string;
+    adminRole?: string;
   }) => void;
   onUnlockWeb?: (authResult: {
     mode: 'admin' | 'employee';
@@ -45,6 +46,7 @@ interface WebPinGatekeeperProps {
     unlockAdmin?: boolean;
     adminEmail?: string;
     sessionToken?: string;
+    adminRole?: string;
   }) => void;
 }
 
@@ -63,6 +65,7 @@ export const WebPinGatekeeper: React.FC<WebPinGatekeeperProps> = ({
     unlockAdmin?: boolean;
     adminEmail?: string;
     sessionToken?: string;
+    adminRole?: string;
   }) => {
     onUnlockSuccess?.(payload);
     onUnlockWeb?.(payload);
@@ -86,15 +89,23 @@ export const WebPinGatekeeper: React.FC<WebPinGatekeeperProps> = ({
 
   useEffect(() => {
     const configEmails: string[] = [];
+    const accountsList: Array<{ email: string; role?: string; status?: 'active' | 'suspended' }> = [];
     if (Array.isArray(companyConfig?.allowedGoogleAdmins)) {
       for (const acc of companyConfig.allowedGoogleAdmins) {
-        if (acc?.email && acc.status === 'active') {
-          configEmails.push(acc.email);
+        if (acc?.email) {
+          accountsList.push({
+            email: acc.email,
+            role: acc.role,
+            status: acc.status,
+          });
+          if (acc.status === 'active') {
+            configEmails.push(acc.email);
+          }
         }
       }
     }
-    if (configEmails.length > 0) {
-      registerAllowedAdminEmails(configEmails);
+    if (configEmails.length > 0 || accountsList.length > 0) {
+      registerAllowedAdminEmails(configEmails, accountsList);
     }
   }, [companyConfig]);
 
@@ -267,6 +278,7 @@ export const WebPinGatekeeper: React.FC<WebPinGatekeeperProps> = ({
             unlockAdmin: true,
             adminEmail: res.email || cleanEmail,
             sessionToken: res.sessionToken,
+            adminRole: res.role,
           });
           return;
         }

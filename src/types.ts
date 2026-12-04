@@ -381,12 +381,14 @@ export interface GoogleUserAccount {
   sub?: string;
 }
 
-export type GoogleAdminRole =
+export type StandardGoogleAdminRole =
   | 'Super Admin'
   | 'HR & Payroll Admin'
   | 'Finance & Reimbursement'
   | 'Operations Manager'
   | 'Viewer / Auditor';
+
+export type GoogleAdminRole = StandardGoogleAdminRole | string;
 
 export interface GoogleAdminAccount {
   id: string;
@@ -609,6 +611,9 @@ export interface SystemAuditLog {
 
 export interface RolePermissionConfig {
   role: GoogleAdminRole;
+  shortLabel?: string;
+  badgeColor?: string;
+  isCustom?: boolean;
   isAllowedToLogin: boolean;
   allowedModules: DashboardModule[];
   canApproveLeave: boolean;
@@ -686,7 +691,8 @@ export interface CompanyConfig {
   adminGoogleEmail?: string;
   allowedGoogleAdmins?: GoogleAdminAccount[];
   googleAuthSettings?: GoogleAuthSettings;
-  rolePermissions?: Record<GoogleAdminRole, RolePermissionConfig>;
+  rolePermissions?: Record<string, RolePermissionConfig>;
+  granularRoles?: GranularRolePermission[];
   maxCashAdvancePercentage?: number;
   standardWorkHoursPerDay?: number;
   standardWorkDaysPerWeek?: number;

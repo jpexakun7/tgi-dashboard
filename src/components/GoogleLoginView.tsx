@@ -136,13 +136,24 @@ export const GoogleLoginView: React.FC<GoogleLoginViewProps> = ({
     autoWhitelistNewUsers: true,
   };
 
-  const allowedRoles = authSettings.allowedRolesForLogin || [
-    'Super Admin',
-    'HR & Payroll Admin',
-    'Finance & Reimbursement',
-    'Operations Manager',
-    'Viewer / Auditor',
-  ];
+  const allowedRoles = React.useMemo(() => {
+    const base = new Set<string>(
+      authSettings.allowedRolesForLogin || [
+        'Super Admin',
+        'HR & Payroll Admin',
+        'Finance & Reimbursement',
+        'Operations Manager',
+        'Viewer / Auditor',
+      ]
+    );
+    if (companyConfig.rolePermissions) {
+      Object.keys(companyConfig.rolePermissions).forEach((r) => base.add(r));
+    }
+    (allowedAdmins || []).forEach((adm) => {
+      if (adm?.role) base.add(adm.role);
+    });
+    return Array.from(base);
+  }, [authSettings.allowedRolesForLogin, companyConfig.rolePermissions, allowedAdmins]);
 
   // Initialize Google Identity Services (GIS) button if available
   useEffect(() => {

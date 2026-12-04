@@ -232,23 +232,77 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     return DEFAULT_USER_ACCOUNTS;
   });
 
+  // Dynamic list of all available roles (including custom roles from companyConfig)
+  const dynamicRoleOptions = React.useMemo(() => {
+    const set = new Set<string>([
+      'Super Admin',
+      'HR & Payroll Admin',
+      'Finance & Reimbursement',
+      'Operations Manager',
+      'Viewer / Auditor',
+      ...AVAILABLE_ROLE_OPTIONS,
+    ]);
+    if (companyConfig.rolePermissions) {
+      Object.keys(companyConfig.rolePermissions).forEach((r) => set.add(r));
+    }
+    if (Array.isArray(companyConfig.granularRoles)) {
+      companyConfig.granularRoles.forEach((gr) => {
+        if (gr.roleName) set.add(gr.roleName);
+      });
+    }
+    return Array.from(set);
+  }, [companyConfig.rolePermissions, companyConfig.granularRoles]);
+
   useEffect(() => {
-    const empAccounts: UserAccountItem[] = employees.map((emp) => ({
-      id: emp.id,
-      nik: emp.nik,
-      name: emp.fullName,
-      email: emp.email,
-      phone: emp.phone,
-      department: emp.department,
-      role: 'Employee (Staf Biasa)',
-      assignedRoles: ['Employee (Staf Biasa)'],
-      status: emp.isActive === false ? 'suspended' : 'active',
-      avatarUrl: emp.avatarUrl,
-      lastLogin: 'Sinkron Supabase',
-      passwordLastChanged: emp.joinDate,
-    }));
-    setUserAccounts([...DEFAULT_USER_ACCOUNTS, ...empAccounts]);
-  }, [employees]);
+    const adminMap = new Map<string, string>();
+    (companyConfig.allowedGoogleAdmins || []).forEach((adm) => {
+      if (adm?.email) {
+        adminMap.set(adm.email.toLowerCase(), adm.role);
+      }
+    });
+
+    const empAccounts: UserAccountItem[] = employees.map((emp) => {
+      const mappedRole = adminMap.get((emp.email || '').toLowerCase());
+      return {
+        id: emp.id,
+        nik: emp.nik,
+        name: emp.fullName,
+        email: emp.email,
+        phone: emp.phone,
+        department: emp.department,
+        role: mappedRole || 'Employee (Staf Biasa)',
+        assignedRoles: [mappedRole || 'Employee (Staf Biasa)'],
+        status: emp.isActive === false ? 'suspended' : 'active',
+        avatarUrl: emp.avatarUrl,
+        lastLogin: 'Sinkron Supabase',
+        passwordLastChanged: emp.joinDate,
+      };
+    });
+
+    const extraAdmins: UserAccountItem[] = (companyConfig.allowedGoogleAdmins || [])
+      .filter(
+        (adm) =>
+          adm?.email &&
+          !DEFAULT_USER_ACCOUNTS.some((d) => d.email.toLowerCase() === adm.email.toLowerCase()) &&
+          !empAccounts.some((e) => e.email.toLowerCase() === adm.email.toLowerCase())
+      )
+      .map((adm) => ({
+        id: adm.id,
+        nik: 'TGI-ADM',
+        name: adm.name,
+        email: adm.email,
+        phone: adm.phone || '0812-0000-0000',
+        department: 'Manajemen & Admin',
+        role: adm.role,
+        assignedRoles: [adm.role],
+        status: adm.status,
+        avatarUrl: adm.avatarUrl,
+        lastLogin: adm.addedAt || 'Terdaftar',
+        passwordLastChanged: adm.addedAt || getJakartaDateString(),
+      }));
+
+    setUserAccounts([...DEFAULT_USER_ACCOUNTS, ...extraAdmins, ...empAccounts]);
+  }, [employees, companyConfig.allowedGoogleAdmins]);
 
   // Search & Filter State for Tab 2
   const [searchAccountQuery, setSearchAccountQuery] = useState('');
@@ -526,6 +580,56 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     });
 
     saveUserAccounts(updated);
+
+    // Sync assigned role to companyConfig.allowedGoogleAdmins if not pure Employee
+    if (selectedUserForAction.email) {
+      const cleanMail = selectedUserForAction.email.trim().toLowerCase();
+      const existingAdmins = [...(companyConfig.allowedGoogleAdmins || [])];
+      const existingIdx = existingAdmins.findIndex(
+        (a) => a.email.trim().toLowerCase() === cleanMail
+      );
+      if (primaryRole !== 'Employee (Staf Biasa)') {
+        const currentRolesForLogin = new Set<string>(
+          companyConfig.googleAuthSettings?.allowedRolesForLogin || [
+            'Super Admin',
+            'HR & Payroll Admin',
+            'Finance & Reimbursement',
+            'Operations Manager',
+            'Viewer / Auditor',
+          ]
+        );
+        currentRolesForLogin.add(primaryRole);
+
+        if (existingIdx >= 0) {
+          existingAdmins[existingIdx] = {
+            ...existingAdmins[existingIdx],
+            role: primaryRole,
+          };
+        } else {
+          existingAdmins.push({
+            id: `gadmin-${Date.now()}`,
+            name: selectedUserForAction.name,
+            email: cleanMail,
+            role: primaryRole,
+            avatarUrl: selectedUserForAction.avatarUrl,
+            addedAt: getJakartaDateString(),
+            status: selectedUserForAction.status,
+            phone: selectedUserForAction.phone,
+          });
+        }
+        onUpdateConfig({
+          ...companyConfig,
+          allowedGoogleAdmins: existingAdmins,
+          googleAuthSettings: companyConfig.googleAuthSettings
+            ? {
+                ...companyConfig.googleAuthSettings,
+                allowedRolesForLogin: Array.from(currentRolesForLogin),
+              }
+            : undefined,
+        });
+      }
+    }
+
     setIsAssignRoleModalOpen(false);
     triggerToast(`Role untuk ${selectedUserForAction.name} berhasil diperbarui menjadi ${primaryRole}.`);
 
@@ -915,6 +1019,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             onLogAudit={onLogAudit}
             adminUser={adminUser}
             onSwitchAdminUserRole={onSwitchAdminUserRole}
+            employees={employees}
           />
         </div>
       )}
@@ -925,6 +1030,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {activeSubTab === 'rbac' && (
         <div className="animate-fade-in space-y-6">
           <GranularRbacPanel
+            companyConfig={companyConfig}
+            onUpdateConfig={onUpdateConfig}
             onLogAudit={onLogAudit}
             onSendNotification={onSendNotification}
             adminUser={adminUser}
@@ -1018,7 +1125,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   className="p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 font-medium"
                 >
                   <option value="ALL">Semua Peran (Role)</option>
-                  {AVAILABLE_ROLE_OPTIONS.map((r) => (
+                  {dynamicRoleOptions.map((r) => (
                     <option key={r} value={r}>
                       {r}
                     </option>
@@ -2329,8 +2436,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <label className="block text-slate-800 font-bold mb-2">
                   Pilih Role Utama yang Ditetapkan:
                 </label>
-                <div className="space-y-2">
-                  {AVAILABLE_ROLE_OPTIONS.map((roleOpt) => {
+                <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                  {dynamicRoleOptions.map((roleOpt) => {
                     const isChecked = selectedRolesForUser.includes(roleOpt);
                     const badge = ROLE_BADGE_MAP[roleOpt] || {
                       bg: 'bg-indigo-50',
@@ -2560,7 +2667,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     onChange={(e) => setNewUserForm({ ...newUserForm, role: e.target.value })}
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 font-semibold"
                   >
-                    {AVAILABLE_ROLE_OPTIONS.map((r) => (
+                    {dynamicRoleOptions.map((r) => (
                       <option key={r} value={r}>
                         {r}
                       </option>
