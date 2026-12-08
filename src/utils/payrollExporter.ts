@@ -1,7 +1,12 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { Employee, PayrollRecord, CompanyConfig, PayrollSignatoriesConfig } from '../types';
-import { formatRupiah, formatIndoDate, getPayrollSignatoriesConfig } from './formatters';
+import {
+  formatRupiah,
+  formatIndoDate,
+  getPayrollSignatoriesConfig,
+  getIndonesianBankOrEWalletInfo,
+} from './formatters';
 
 export interface ExportPayrollOptions {
   period?: string;
@@ -50,8 +55,13 @@ export function exportPayrollToCSV(
     'Total Potongan (Rp)',
     'Gaji Bersih / THP (Rp)',
     'Status Pembayaran',
-    'Bank Tujuan',
-    'Nomor Rekening',
+    'Kategori Tujuan',
+    'Bank / E-Wallet Tujuan',
+    'Kode Kliring / Transfer',
+    'Kode BI-FAST / BIC',
+    'Jalur Transfer',
+    'Nomor Rekening / Akun',
+    'Nomor Rekening / VA Siap Upload',
     'Atas Nama Rekening',
   ];
 
@@ -121,8 +131,13 @@ export function exportPayrollToCSV(
       record.totalDeductions,
       record.takeHomePay,
       `"${record.paymentStatus}"`,
-      `"${emp?.bankName || ''}"`,
+      `"${getIndonesianBankOrEWalletInfo(emp?.bankName, emp?.bankAccountNumber, companyConfig.disbursementBank).categoryLabel}"`,
+      `"${emp?.bankName || 'BCA'}"`,
+      `"'${getIndonesianBankOrEWalletInfo(emp?.bankName, emp?.bankAccountNumber, companyConfig.disbursementBank).clearingCode}"`,
+      `"${getIndonesianBankOrEWalletInfo(emp?.bankName, emp?.bankAccountNumber, companyConfig.disbursementBank).biFastBic}"`,
+      `"${getIndonesianBankOrEWalletInfo(emp?.bankName, emp?.bankAccountNumber, companyConfig.disbursementBank).transferMethodLabel}"`,
       `"'${emp?.bankAccountNumber || ''}"`,
+      `"'${getIndonesianBankOrEWalletInfo(emp?.bankName, emp?.bankAccountNumber, companyConfig.disbursementBank).formattedTransferAccountNumber}"`,
       `"${(emp?.bankAccountHolder || emp?.fullName || '').replace(/"/g, '""')}"`,
     ];
   });
@@ -155,6 +170,11 @@ export function exportPayrollToCSV(
     totalOtherDeductions,
     totalDeductions,
     totalTakeHomePay,
+    '""',
+    '""',
+    '""',
+    '""',
+    '""',
     '""',
     '""',
     '""',
@@ -338,7 +358,7 @@ export function exportPayrollToPDF(
       `(${formatRupiah(record.totalDeductions)})`,
       formatRupiah(record.takeHomePay),
       record.paymentStatus,
-      `${emp?.bankName || 'BCA'} ${emp?.bankAccountNumber || ''}`,
+      `[${getIndonesianBankOrEWalletInfo(emp?.bankName, emp?.bankAccountNumber).clearingCode}] ${emp?.bankName || 'BCA'} ${emp?.bankAccountNumber || ''}`,
     ];
   });
 

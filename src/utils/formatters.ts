@@ -5747,3 +5747,513 @@ export function calculateEmployeeDisciplineLeaderboard(params: {
   }));
 }
 
+// ============================================================================
+// SISTEM PERBANKAN & E-WALLET INDONESIA + KODE KLIRING / BI-FAST / TRANSFER
+// ============================================================================
+
+export type BankOrEWalletCategory = 'BANK_INDONESIA' | 'EWALLET' | 'OTHER';
+
+export type PayrollTransferChannelFilter =
+  | 'ALL'
+  | 'SESAMA_BCA'
+  | 'SESAMA_MANDIRI'
+  | 'ANTAR_BANK_EWALLET';
+
+export interface IndonesianBankProviderMeta {
+  value: string; // Nilai yang disimpan di database (bank_name)
+  label: string; // Label tampilan lengkap di dropdown
+  category: BankOrEWalletCategory;
+  clearingCode: string; // Kode Kliring / Kode Transfer Standar 3-Digit BI atau Kode VA E-Wallet
+  biFastBic: string; // Kode SWIFT / BI-FAST BIC resmi
+  bcaVaPrefix?: string; // Prefix Virtual Account Top-Up dari BCA (khusus E-Wallet)
+  mandiriVaPrefix?: string; // Prefix Virtual Account Top-Up dari Mandiri (khusus E-Wallet)
+  partnerBankCode?: string; // Kode bank mitra kliring E-Wallet
+  isBpd?: boolean;
+  aliases?: string[];
+}
+
+export const OTHER_BANK_OPTION_VALUE = 'Bank / E-Wallet Lainnya';
+
+export const INDONESIAN_BANK_PROVIDERS: IndonesianBankProviderMeta[] = [
+  // 1. Bank Nasional, Swasta, Syariah & Digital Utama
+  {
+    value: 'BCA',
+    label: 'BCA (Bank Central Asia) — Kode 014',
+    category: 'BANK_INDONESIA',
+    clearingCode: '014',
+    biFastBic: 'CENAIDJA',
+    aliases: ['bca', 'bank central asia', 'pt bank central asia'],
+  },
+  {
+    value: 'Mandiri',
+    label: 'Bank Mandiri — Kode 008',
+    category: 'BANK_INDONESIA',
+    clearingCode: '008',
+    biFastBic: 'BMRIIDJA',
+    aliases: ['mandiri', 'bank mandiri', 'pt bank mandiri'],
+  },
+  {
+    value: 'BRI',
+    label: 'BRI (Bank Rakyat Indonesia) — Kode 002',
+    category: 'BANK_INDONESIA',
+    clearingCode: '002',
+    biFastBic: 'BRINIDJA',
+    aliases: ['bri', 'bank rakyat indonesia'],
+  },
+  {
+    value: 'BNI',
+    label: 'BNI (Bank Negara Indonesia) — Kode 009',
+    category: 'BANK_INDONESIA',
+    clearingCode: '009',
+    biFastBic: 'BNINIDJA',
+    aliases: ['bni', 'bank negara indonesia'],
+  },
+  {
+    value: 'BSI',
+    label: 'BSI (Bank Syariah Indonesia) — Kode 451',
+    category: 'BANK_INDONESIA',
+    clearingCode: '451',
+    biFastBic: 'BSMDIDJA',
+    aliases: ['bsi', 'bank syariah indonesia'],
+  },
+  {
+    value: 'CIMB Niaga',
+    label: 'CIMB Niaga — Kode 022',
+    category: 'BANK_INDONESIA',
+    clearingCode: '022',
+    biFastBic: 'BNIAIDJA',
+    aliases: ['cimb', 'cimb niaga', 'bank cimb niaga'],
+  },
+  {
+    value: 'Bank Permata',
+    label: 'Bank Permata — Kode 013',
+    category: 'BANK_INDONESIA',
+    clearingCode: '013',
+    biFastBic: 'BBBAIDJA',
+    aliases: ['permata', 'bank permata', 'permatabank'],
+  },
+  {
+    value: 'Bank Danamon',
+    label: 'Bank Danamon — Kode 011',
+    category: 'BANK_INDONESIA',
+    clearingCode: '011',
+    biFastBic: 'BDINIDJA',
+    aliases: ['danamon', 'bank danamon'],
+  },
+  {
+    value: 'BTN',
+    label: 'BTN (Bank Tabungan Negara) — Kode 200',
+    category: 'BANK_INDONESIA',
+    clearingCode: '200',
+    biFastBic: 'BTANIDJA',
+    aliases: ['btn', 'bank tabungan negara'],
+  },
+  {
+    value: 'OCBC NISP',
+    label: 'OCBC NISP — Kode 028',
+    category: 'BANK_INDONESIA',
+    clearingCode: '028',
+    biFastBic: 'NISPIDJA',
+    aliases: ['ocbc', 'ocbc nisp', 'bank ocbc', 'bank ocbc nisp'],
+  },
+  {
+    value: 'Maybank',
+    label: 'Maybank Indonesia — Kode 016',
+    category: 'BANK_INDONESIA',
+    clearingCode: '016',
+    biFastBic: 'IBBKIDJA',
+    aliases: ['maybank', 'maybank indonesia', 'bii'],
+  },
+  {
+    value: 'Panin Bank',
+    label: 'Panin Bank — Kode 019',
+    category: 'BANK_INDONESIA',
+    clearingCode: '019',
+    biFastBic: 'PINBIDJA',
+    aliases: ['panin', 'panin bank', 'bank panin'],
+  },
+  {
+    value: 'Bank Mega',
+    label: 'Bank Mega — Kode 426',
+    category: 'BANK_INDONESIA',
+    clearingCode: '426',
+    biFastBic: 'MEGAIDJA',
+    aliases: ['mega', 'bank mega'],
+  },
+  {
+    value: 'SeaBank',
+    label: 'SeaBank Indonesia — Kode 535',
+    category: 'BANK_INDONESIA',
+    clearingCode: '535',
+    biFastBic: 'SEABIDJA',
+    aliases: ['seabank', 'sea bank', 'bank seabank'],
+  },
+  {
+    value: 'Bank Jago',
+    label: 'Bank Jago — Kode 542',
+    category: 'BANK_INDONESIA',
+    clearingCode: '542',
+    biFastBic: 'JAGOIDJA',
+    aliases: ['jago', 'bank jago'],
+  },
+  {
+    value: 'Bank Neo Commerce',
+    label: 'Bank Neo Commerce (BNC) — Kode 490',
+    category: 'BANK_INDONESIA',
+    clearingCode: '490',
+    biFastBic: 'YUDBIDJA',
+    aliases: ['bank neo commerce', 'bnc', 'neo commerce', 'bank neo'],
+  },
+  {
+    value: 'Blu by BCA Digital',
+    label: 'Blu by BCA Digital — Kode 501',
+    category: 'BANK_INDONESIA',
+    clearingCode: '501',
+    biFastBic: 'ROYBIDJA',
+    aliases: ['blu', 'blu by bca', 'blu by bca digital', 'bca digital'],
+  },
+  {
+    value: 'Allo Bank',
+    label: 'Allo Bank Indonesia — Kode 567',
+    category: 'BANK_INDONESIA',
+    clearingCode: '567',
+    biFastBic: 'HARDAIDJ',
+    aliases: ['allo', 'allo bank', 'allobank'],
+  },
+  {
+    value: 'Bank Sinarmas',
+    label: 'Bank Sinarmas — Kode 153',
+    category: 'BANK_INDONESIA',
+    clearingCode: '153',
+    biFastBic: 'SBJKIDJA',
+    aliases: ['sinarmas', 'bank sinarmas'],
+  },
+  {
+    value: 'BTPN/Jenius',
+    label: 'BTPN / Jenius (SMBC Indonesia) — Kode 213',
+    category: 'BANK_INDONESIA',
+    clearingCode: '213',
+    biFastBic: 'SUNIIDJA',
+    aliases: ['btpn', 'jenius', 'btpn/jenius', 'btpn / jenius', 'smbc', 'smbc indonesia'],
+  },
+  // 2. Bank Pembangunan Daerah (BPD)
+  {
+    value: 'Bank DKI',
+    label: 'Bank DKI (BPD DKI Jakarta) — Kode 111',
+    category: 'BANK_INDONESIA',
+    clearingCode: '111',
+    biFastBic: 'BDKIIDJA',
+    isBpd: true,
+    aliases: ['bank dki', 'bpd dki'],
+  },
+  {
+    value: 'Bank BJB',
+    label: 'Bank BJB (BPD Jabar & Banten) — Kode 110',
+    category: 'BANK_INDONESIA',
+    clearingCode: '110',
+    biFastBic: 'PDJBIDJA',
+    isBpd: true,
+    aliases: ['bank bjb', 'bjb', 'bpd jabar'],
+  },
+  {
+    value: 'Bank Jateng',
+    label: 'Bank Jateng (BPD Jawa Tengah) — Kode 113',
+    category: 'BANK_INDONESIA',
+    clearingCode: '113',
+    biFastBic: 'PDJGIDJA',
+    isBpd: true,
+    aliases: ['bank jateng', 'bpd jateng'],
+  },
+  {
+    value: 'Bank Jatim',
+    label: 'Bank Jatim (BPD Jawa Timur) — Kode 114',
+    category: 'BANK_INDONESIA',
+    clearingCode: '114',
+    biFastBic: 'PDJTIDJA',
+    isBpd: true,
+    aliases: ['bank jatim', 'bpd jatim'],
+  },
+];
+
+export const INDONESIAN_EWALLET_PROVIDERS: IndonesianBankProviderMeta[] = [
+  {
+    value: 'GoPay',
+    label: 'GoPay (Gojek) — Kode Transfer VA 70001',
+    category: 'EWALLET',
+    clearingCode: '70001',
+    biFastBic: 'EWALLET-GOPAY',
+    bcaVaPrefix: '70001',
+    mandiriVaPrefix: '60737',
+    partnerBankCode: '013',
+    aliases: ['gopay', 'go-pay', 'gojek'],
+  },
+  {
+    value: 'OVO',
+    label: 'OVO — Kode Transfer VA 39358',
+    category: 'EWALLET',
+    clearingCode: '39358',
+    biFastBic: 'EWALLET-OVO',
+    bcaVaPrefix: '39358',
+    mandiriVaPrefix: '60001',
+    partnerBankCode: '503',
+    aliases: ['ovo'],
+  },
+  {
+    value: 'DANA',
+    label: 'DANA — Kode Transfer VA 3901',
+    category: 'EWALLET',
+    clearingCode: '3901',
+    biFastBic: 'EWALLET-DANA',
+    bcaVaPrefix: '3901',
+    mandiriVaPrefix: '89508',
+    partnerBankCode: '022',
+    aliases: ['dana'],
+  },
+  {
+    value: 'ShopeePay',
+    label: 'ShopeePay — Kode Transfer VA 122',
+    category: 'EWALLET',
+    clearingCode: '122',
+    biFastBic: 'EWALLET-SHOPEEPAY',
+    bcaVaPrefix: '122',
+    mandiriVaPrefix: '893',
+    partnerBankCode: '535',
+    aliases: ['shopeepay', 'shopee pay'],
+  },
+  {
+    value: 'LinkAja',
+    label: 'LinkAja — Kode Transfer VA 09110',
+    category: 'EWALLET',
+    clearingCode: '09110',
+    biFastBic: 'EWALLET-LINKAJA',
+    bcaVaPrefix: '09110',
+    mandiriVaPrefix: '60011',
+    partnerBankCode: '009',
+    aliases: ['linkaja', 'link aja'],
+  },
+];
+
+// Kamus tambahan kode kliring bank Indonesia lainnya untuk mendeteksi otomatis jika user memilih "Bank / E-Wallet Lainnya"
+const EXTRA_INDONESIAN_CLEARING_CODES: Array<{
+  keywords: string[];
+  clearingCode: string;
+  biFastBic: string;
+  category: BankOrEWalletCategory;
+}> = [
+  { keywords: ['muamalat'], clearingCode: '147', biFastBic: 'MUABIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['bukopin', 'kb bank', 'kb bukopin'], clearingCode: '441', biFastBic: 'BBUKIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['uob'], clearingCode: '023', biFastBic: 'BBIJIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['dbs', 'digibank'], clearingCode: '046', biFastBic: 'DBSBIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['hsbc'], clearingCode: '087', biFastBic: 'HSBCIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['citibank', 'citi'], clearingCode: '031', biFastBic: 'CITIIDJX', category: 'BANK_INDONESIA' },
+  { keywords: ['standard chartered'], clearingCode: '050', biFastBic: 'SCBLIDJX', category: 'BANK_INDONESIA' },
+  { keywords: ['commonwealth'], clearingCode: '950', biFastBic: 'BICNIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['superbank', 'fama'], clearingCode: '562', biFastBic: 'FAMAIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['krom', 'krom bank'], clearingCode: '459', biFastBic: 'KROMIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['aladin', 'bank aladin'], clearingCode: '947', biFastBic: 'NETBIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['raya', 'bank raya'], clearingCode: '494', biFastBic: 'AGTBIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['nobu', 'bank nobu'], clearingCode: '503', biFastBic: 'LFIBIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['mayapada'], clearingCode: '097', biFastBic: 'MAYAIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['mestika'], clearingCode: '151', biFastBic: 'MEDHIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['maspion'], clearingCode: '157', biFastBic: 'MASDIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['ina', 'bank ina'], clearingCode: '513', biFastBic: 'INPBIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['ganesha'], clearingCode: '161', biFastBic: 'GNESIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['woori', 'woori saudara'], clearingCode: '212', biFastBic: 'HVBKIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['hana', 'line bank'], clearingCode: '484', biFastBic: 'HNBNIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['shinhan'], clearingCode: '152', biFastBic: 'SHBKIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['sumut', 'bank sumut'], clearingCode: '117', biFastBic: 'PDSUIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['sumsel', 'sumsel babel'], clearingCode: '120', biFastBic: 'BSSPIDSP', category: 'BANK_INDONESIA' },
+  { keywords: ['nagari', 'sumbar'], clearingCode: '118', biFastBic: 'PDWSIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['riau', 'riau kepri'], clearingCode: '119', biFastBic: 'PDRKIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['lampung', 'bank lampung'], clearingCode: '121', biFastBic: 'PDLPIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['kalsel', 'bank kalsel'], clearingCode: '122', biFastBic: 'PDKSIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['kalbar', 'bank kalbar'], clearingCode: '123', biFastBic: 'PDKBIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['kaltimtara', 'kaltim'], clearingCode: '124', biFastBic: 'PDKTIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['sulselbar', 'sulsel'], clearingCode: '126', biFastBic: 'PDSSIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['sulutgo', 'sulut'], clearingCode: '127', biFastBic: 'PDSGIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['ntb', 'bank ntb'], clearingCode: '128', biFastBic: 'PDNBIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['bpd bali', 'bank bali'], clearingCode: '129', biFastBic: 'ABALIDBS', category: 'BANK_INDONESIA' },
+  { keywords: ['bpd diy', 'bank diy'], clearingCode: '112', biFastBic: 'PDYKIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['banten', 'bank banten'], clearingCode: '137', biFastBic: 'PDBBIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['aceh', 'bank aceh'], clearingCode: '116', biFastBic: 'PDACIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['papua', 'bank papua'], clearingCode: '132', biFastBic: 'PDIJIDJA', category: 'BANK_INDONESIA' },
+  { keywords: ['astrapay', 'isaku', 'i.saku', 'kaspro', 'doku', 'sakuku', 'paytren'], clearingCode: 'EWALLET', biFastBic: 'EWALLET-OTHER', category: 'EWALLET' },
+];
+
+export const ALL_PRESET_BANK_AND_EWALLET_PROVIDERS: IndonesianBankProviderMeta[] = [
+  ...INDONESIAN_BANK_PROVIDERS,
+  ...INDONESIAN_EWALLET_PROVIDERS,
+];
+
+/**
+ * Mengecek apakah nilai bankName termasuk dalam daftar pilihan preset (Bank di Indonesia atau E-Wallet)
+ */
+export function isPresetBankOrEWallet(bankName?: string | null): boolean {
+  if (!bankName) return false;
+  const trimmed = bankName.trim().toLowerCase();
+  return ALL_PRESET_BANK_AND_EWALLET_PROVIDERS.some(
+    (p) =>
+      p.value.toLowerCase() === trimmed ||
+      (p.aliases && p.aliases.includes(trimmed))
+  );
+}
+
+/**
+ * Mengembalikan nilai canonical preset jika cocok, atau OTHER_BANK_OPTION_VALUE jika kustom
+ */
+export function getBankSelectOptionValue(bankName?: string | null): string {
+  if (!bankName || !bankName.trim()) return 'BCA';
+  const trimmed = bankName.trim();
+  if (trimmed === OTHER_BANK_OPTION_VALUE) return OTHER_BANK_OPTION_VALUE;
+  const lower = trimmed.toLowerCase();
+  const matched = ALL_PRESET_BANK_AND_EWALLET_PROVIDERS.find(
+    (p) =>
+      p.value.toLowerCase() === lower ||
+      (p.aliases && p.aliases.includes(lower))
+  );
+  return matched ? matched.value : OTHER_BANK_OPTION_VALUE;
+}
+
+export interface ResolvedBankTransferMeta {
+  bankName: string;
+  providerName: string;
+  category: BankOrEWalletCategory;
+  categoryLabel: 'Bank di Indonesia' | 'E-Wallet' | 'Bank / E-Wallet Lainnya';
+  clearingCode: string;
+  biFastBic: string;
+  transferChannel: 'SESAMA_BCA' | 'SESAMA_MANDIRI' | 'ANTAR_BANK_EWALLET';
+  transferChannelLabel: string;
+  transferMethodLabel: string;
+  transferMethodNote: string;
+  formattedTransferAccountNumber: string; // Nomor rekening asli atau Nomor VA Top-Up (Prefix + No HP) untuk E-Wallet
+  bcaVaPrefix?: string;
+  mandiriVaPrefix?: string;
+  isEWallet: boolean;
+}
+
+/**
+ * Mendapatkan metadata lengkap Bank / E-Wallet beserta Kode Kliring / Kode Transfer Standar Indonesia
+ * dan jalur ekspor transfer payroll (Sesama BCA, Sesama Mandiri, atau BI-FAST / LLG Antar-Bank & E-Wallet)
+ */
+export function getIndonesianBankOrEWalletInfo(
+  rawBankName?: string | null,
+  rawAccountNumber?: string | null,
+  sourceDisbursementBank: string = 'BCA'
+): ResolvedBankTransferMeta {
+  const cleanName = (rawBankName || 'BCA').trim() || 'BCA';
+  const lower = cleanName.toLowerCase();
+  const cleanDigits = (rawAccountNumber || '').replace(/[^\d]/g, '');
+
+  const presetMatch = ALL_PRESET_BANK_AND_EWALLET_PROVIDERS.find(
+    (p) =>
+      p.value.toLowerCase() === lower ||
+      (p.aliases && p.aliases.includes(lower))
+  );
+
+  if (presetMatch) {
+    const isBca = presetMatch.value === 'BCA';
+    const isMandiri = presetMatch.value === 'Mandiri';
+    const isEWallet = presetMatch.category === 'EWALLET';
+
+    const transferChannel: 'SESAMA_BCA' | 'SESAMA_MANDIRI' | 'ANTAR_BANK_EWALLET' = isBca
+      ? 'SESAMA_BCA'
+      : isMandiri
+      ? 'SESAMA_MANDIRI'
+      : 'ANTAR_BANK_EWALLET';
+
+    const transferChannelLabel = isBca
+      ? 'Sesama BCA (014)'
+      : isMandiri
+      ? 'Sesama Mandiri (008)'
+      : 'Transfer Antar-Bank / E-Wallet (BI-FAST / LLG)';
+
+    const transferMethodLabel = isBca
+      ? 'OVERBOOKING SESAMA BCA (INTRA-BCA)'
+      : isMandiri
+      ? 'OVERBOOKING SESAMA MANDIRI (INTRA-MANDIRI)'
+      : isEWallet
+      ? `TRANSFER VA / TOP-UP E-WALLET (${presetMatch.value.toUpperCase()})`
+      : 'TRANSFER ANTAR-BANK (BI-FAST / LLG)';
+
+    let formattedTransferAccountNumber = rawAccountNumber?.trim() || '';
+    if (isEWallet && cleanDigits) {
+      const isSourceMandiri = sourceDisbursementBank.toLowerCase().includes('mandiri');
+      const prefix = isSourceMandiri
+        ? presetMatch.mandiriVaPrefix || presetMatch.clearingCode
+        : presetMatch.bcaVaPrefix || presetMatch.clearingCode;
+      formattedTransferAccountNumber = cleanDigits.startsWith(prefix)
+        ? cleanDigits
+        : `${prefix}${cleanDigits}`;
+    }
+
+    return {
+      bankName: presetMatch.value,
+      providerName: presetMatch.value,
+      category: presetMatch.category,
+      categoryLabel: isEWallet ? 'E-Wallet' : 'Bank di Indonesia',
+      clearingCode: presetMatch.clearingCode,
+      biFastBic: presetMatch.biFastBic,
+      transferChannel,
+      transferChannelLabel,
+      transferMethodLabel,
+      transferMethodNote: transferMethodLabel,
+      formattedTransferAccountNumber,
+      bcaVaPrefix: presetMatch.bcaVaPrefix,
+      mandiriVaPrefix: presetMatch.mandiriVaPrefix,
+      isEWallet,
+    };
+  }
+
+  // Cek di kamus tambahan untuk Bank / E-Wallet Lainnya
+  const extraMatch = EXTRA_INDONESIAN_CLEARING_CODES.find((item) =>
+    item.keywords.some((kw) => lower.includes(kw))
+  );
+
+  // Cek apakah string manual mengandung angka 3 digit kode kliring (misal "Bank Mestika (151)" atau "147 - Bank Muamalat")
+  const explicitCodeMatch = cleanName.match(/\b(\d{3,5})\b/);
+  const resolvedCode =
+    explicitCodeMatch?.[1] ||
+    extraMatch?.clearingCode ||
+    '999';
+  const resolvedBic = extraMatch?.biFastBic || 'BIFAST-ID';
+  const resolvedCat: BankOrEWalletCategory = extraMatch?.category || 'OTHER';
+  const isEWallet =
+    resolvedCat === 'EWALLET' ||
+    lower.includes('pay') ||
+    lower.includes('wallet') ||
+    lower.includes('saku') ||
+    lower.includes('doku');
+
+  const fallbackMethodLabel = isEWallet
+    ? `TOP-UP E-WALLET (${cleanName.toUpperCase()})`
+    : 'TRANSFER ANTAR-BANK (BI-FAST / LLG)';
+
+  return {
+    bankName: cleanName,
+    providerName: cleanName,
+    category: resolvedCat,
+    categoryLabel: isEWallet ? 'E-Wallet' : 'Bank / E-Wallet Lainnya',
+    clearingCode: resolvedCode,
+    biFastBic: resolvedBic,
+    transferChannel: 'ANTAR_BANK_EWALLET',
+    transferChannelLabel: 'Transfer Antar-Bank / E-Wallet (BI-FAST / LLG)',
+    transferMethodLabel: fallbackMethodLabel,
+    transferMethodNote: fallbackMethodLabel,
+    formattedTransferAccountNumber: rawAccountNumber?.trim() || '',
+    isEWallet,
+  };
+}
+
+/**
+ * Memfilter apakah bankName karyawan cocok dengan filter jalur ekspor transfer payroll
+ */
+export function matchesPayrollTransferChannel(
+  bankName: string | undefined | null,
+  channelFilter: PayrollTransferChannelFilter
+): boolean {
+  if (channelFilter === 'ALL') return true;
+  const info = getIndonesianBankOrEWalletInfo(bankName);
+  return info.transferChannel === channelFilter;
+}
+
+

@@ -67,7 +67,7 @@ export interface Employee {
     tunjangan_kerajinan?: number; // Nominal dasar Tunjangan Kerajinan
     tunjangan_kedisiplinan?: number; // Nominal dasar Tunjangan Kedisiplinan
   };
-  bankName: 'BCA' | 'Mandiri' | 'BRI' | 'BNI';
+  bankName: string; // Mendukung seluruh Bank di Indonesia, E-Wallet (GoPay, OVO, DANA, ShopeePay, LinkAja), serta Bank / E-Wallet Lainnya
   bankAccountNumber: string;
   bankAccountHolder: string;
   npwp: string;

@@ -74,6 +74,12 @@ import {
   getCurrentRealTimePayrollPeriod,
   getEmployeeBranch,
   normalizeEmployeeBranch,
+  INDONESIAN_BANK_PROVIDERS,
+  INDONESIAN_EWALLET_PROVIDERS,
+  OTHER_BANK_OPTION_VALUE,
+  isPresetBankOrEWallet,
+  getBankSelectOptionValue,
+  getIndonesianBankOrEWalletInfo,
 } from '../utils/formatters';
 import {
   getContractReminderWhatsAppUrl,
@@ -480,6 +486,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
     remainingLeaveDays: 12,
     isActive: true,
   });
+  const [bankSelectOption, setBankSelectOption] = useState<string>('BCA');
+  const [customBankNameInput, setCustomBankNameInput] = useState<string>('');
 
   // Ensure form is properly initialized whenever add modal is opened
   useEffect(() => {
@@ -543,6 +551,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
         leaveQuota: 0,
         isActive: true,
       });
+      setBankSelectOption('BCA');
+      setCustomBankNameInput('');
     }
   }, [isAddModalOpen, editingEmployee, employees.length]);
 
@@ -612,6 +622,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
       leaveQuota: 0,
       isActive: true,
     });
+    setBankSelectOption('BCA');
+    setCustomBankNameInput('');
     setIsAddModalOpen(true);
   };
 
@@ -683,9 +695,19 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
         : 0;
 
     const resolvedBranch = getEmployeeBranch(emp);
+    const resolvedSelectOpt = getBankSelectOptionValue(emp.bankName);
+    const resolvedCanonicalBank =
+      resolvedSelectOpt === OTHER_BANK_OPTION_VALUE
+        ? (emp.bankName || '').trim()
+        : resolvedSelectOpt;
+    setBankSelectOption(resolvedSelectOpt);
+    setCustomBankNameInput(
+      resolvedSelectOpt === OTHER_BANK_OPTION_VALUE ? (emp.bankName || '').trim() : ''
+    );
 
     setFormData({
       ...emp,
+      bankName: resolvedCanonicalBank || 'BCA',
       branch: resolvedBranch,
       cabang: resolvedBranch,
       remainingLeaveDays: resolvedRemainingLeave,
@@ -760,6 +782,16 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
       return;
     }
     const resolvedBranch: EmployeeBranchName = normalizeEmployeeBranch(rawBranchSelection);
+
+    const resolvedBankName =
+      bankSelectOption === OTHER_BANK_OPTION_VALUE
+        ? sanitizeSafeText(customBankNameInput || formData.bankName, 80)
+        : sanitizeSafeText(bankSelectOption || formData.bankName, 80) || 'BCA';
+
+    if (bankSelectOption === OTHER_BANK_OPTION_VALUE && !resolvedBankName) {
+      setFormError('Mohon ketik Nama Bank atau E-Wallet pada kolom input manual!');
+      return;
+    }
 
     stopFormCamera();
 
@@ -922,13 +954,22 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
           meal: Math.max(0, Number(formData.allowances?.meal) || 0),
           communication: Math.max(0, Number(formData.allowances?.communication) || 0),
         },
+        bankName: resolvedBankName || 'BCA',
+        bankAccountNumber:
+          (formData.bankAccountNumber || '').replace(/[^\d-]/g, '').slice(0, 30) ||
+          editingEmployee.bankAccountNumber ||
+          '1234567890',
+        bankAccountHolder:
+          sanitizeSafeText(formData.bankAccountHolder, 120) ||
+          editingEmployee.bankAccountHolder ||
+          fullNameTrimmed,
         avatarUrl: formData.avatarUrl || editingEmployee.avatarUrl,
         facePhotoUrl: formData.facePhotoUrl || formData.avatarUrl || editingEmployee.facePhotoUrl,
       };
       saveEmployeeEmploymentMetaLocal(updated);
       onUpdateEmployee(updated);
       syncEmployeeLiveColumnsToSupabase(updated).catch(() => {});
-      showToast(`Data karyawan ${updated.fullName} (Sisa Cuti: ${resolvedRemainingLeave} Hari • ${resolvedEmploymentType} • Std: ${resolvedStdHours} Jam/Hari • Tarif Per Jam: ${formatRupiah(resolvedHourlyRate)}/jam) berhasil diperbarui!`);
+      showToast(`Data karyawan ${updated.fullName} (Bank/E-Wallet: ${updated.bankName} • Sisa Cuti: ${resolvedRemainingLeave} Hari • ${resolvedEmploymentType}) berhasil diperbarui & tersimpan ke Supabase!`);
     } else {
       const joinDt = formData.joinDate || getJakartaDateString();
       const newEmp: Employee = {
@@ -997,7 +1038,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
           meal: Math.max(0, Number(formData.allowances?.meal) || 0),
           communication: Math.max(0, Number(formData.allowances?.communication) || 0),
         },
-        bankName: formData.bankName || 'BCA',
+        bankName: resolvedBankName || 'BCA',
         bankAccountNumber:
           (formData.bankAccountNumber || '').replace(/[^\d-]/g, '').slice(0, 30) || '1234567890',
         bankAccountHolder: sanitizeSafeText(formData.bankAccountHolder, 120) || fullNameTrimmed,
@@ -1612,12 +1653,36 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
                     </span>
                   </td>
                   <td className="py-3 px-4">
-                    <span className="font-medium text-slate-800 block">
-                      {emp.bankName} - {emp.bankAccountNumber || '-'}
-                    </span>
-                    <span className="text-[10px] text-slate-400 block">
-                      a/n {emp.bankAccountHolder}
-                    </span>
+                    {(() => {
+                      const bankInfo = getIndonesianBankOrEWalletInfo(
+                        emp.bankName,
+                        emp.bankAccountNumber
+                      );
+                      return (
+                        <>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span
+                              className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                                bankInfo.isEWallet
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                  : 'bg-sky-50 text-sky-900 border-sky-200'
+                              }`}
+                            >
+                              {bankInfo.isEWallet ? 'E-Wallet' : 'Bank'} • Kode {bankInfo.clearingCode}
+                            </span>
+                            <span className="font-bold text-slate-900 text-xs">
+                              {emp.bankName}
+                            </span>
+                          </div>
+                          <span className="font-mono font-semibold text-slate-700 block mt-0.5">
+                            {emp.bankAccountNumber || '-'}
+                          </span>
+                          <span className="text-[10px] text-slate-500 block">
+                            a/n {emp.bankAccountHolder || emp.fullName}
+                          </span>
+                        </>
+                      );
+                    })()}
                     {bankCheck.isInvalid && (
                       <div className="mt-1">
                         <span
@@ -1936,11 +2001,27 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
                     className="w-full px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs font-mono font-semibold text-slate-800"
                   />
                 </div>
-                <div className="flex justify-between pt-1">
-                  <span className="text-slate-500">Bank:</span>
-                  <span className="font-medium">
-                    {viewingEmployee.bankName} - {viewingEmployee.bankAccountNumber}
-                  </span>
+                <div className="flex justify-between items-center pt-1">
+                  <span className="text-slate-500">Bank / E-Wallet:</span>
+                  <div className="text-right">
+                    <span className="font-bold text-slate-900">
+                      {viewingEmployee.bankName} — {viewingEmployee.bankAccountNumber || '-'}
+                    </span>
+                    <span className="block text-[10px] font-semibold text-amber-700">
+                      Kode Kliring/Transfer:{' '}
+                      {getIndonesianBankOrEWalletInfo(
+                        viewingEmployee.bankName,
+                        viewingEmployee.bankAccountNumber
+                      ).clearingCode}{' '}
+                      •{' '}
+                      {
+                        getIndonesianBankOrEWalletInfo(
+                          viewingEmployee.bankName,
+                          viewingEmployee.bankAccountNumber
+                        ).categoryLabel
+                      }
+                    </span>
+                  </div>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">Atas Nama:</span>
@@ -5075,46 +5156,150 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
 
               {/* Seksi 3: Bank & Pajak */}
               <div>
-                <h4 className="font-semibold text-slate-800 mb-2.5 pb-1 border-b border-slate-100">
-                  3. Informasi Bank, PTKP & BPJS
+                <h4 className="font-semibold text-slate-800 mb-2.5 pb-1 border-b border-slate-100 flex items-center justify-between flex-wrap gap-2">
+                  <span>3. Informasi Bank / E-Wallet Penerima Gaji, PTKP &amp; BPJS</span>
+                  {(() => {
+                    const effectiveBank =
+                      bankSelectOption === OTHER_BANK_OPTION_VALUE
+                        ? customBankNameInput || formData.bankName || 'Lainnya'
+                        : bankSelectOption || formData.bankName || 'BCA';
+                    const meta = getIndonesianBankOrEWalletInfo(
+                      effectiveBank,
+                      formData.bankAccountNumber
+                    );
+                    return (
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
+                          meta.isEWallet
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            : 'bg-sky-50 text-sky-900 border-sky-200'
+                        }`}
+                      >
+                        <CreditCard className="w-3 h-3" />
+                        <span>
+                          {meta.categoryLabel} • Kode Kliring/Transfer: {meta.clearingCode} ({meta.biFastBic})
+                        </span>
+                      </span>
+                    );
+                  })()}
                 </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-slate-600 mb-1">Nama Bank</label>
-                    <select
-                      value={formData.bankName}
-                      onChange={(e) =>
-                        setFormData({ ...formData, bankName: e.target.value as any })
-                      }
-                      className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg text-slate-800"
-                    >
-                      <option value="BCA">BCA (Bank Central Asia)</option>
-                      <option value="Mandiri">Bank Mandiri</option>
-                      <option value="BRI">BRI</option>
-                      <option value="BNI">BNI</option>
-                    </select>
+                  <div className="space-y-2">
+                    <div>
+                      <label className="block text-slate-600 mb-1 font-medium">
+                        Nama Bank / E-Wallet *
+                      </label>
+                      <select
+                        value={bankSelectOption}
+                        onChange={(e) => {
+                          const selected = e.target.value;
+                          setBankSelectOption(selected);
+                          if (selected === OTHER_BANK_OPTION_VALUE) {
+                            const nextCustom = isPresetBankOrEWallet(formData.bankName)
+                              ? ''
+                              : formData.bankName || '';
+                            setCustomBankNameInput(nextCustom);
+                            setFormData({
+                              ...formData,
+                              bankName: nextCustom,
+                            });
+                          } else {
+                            setCustomBankNameInput('');
+                            setFormData({
+                              ...formData,
+                              bankName: selected,
+                            });
+                          }
+                        }}
+                        className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg text-slate-800 font-semibold"
+                      >
+                        <optgroup label="🏦 Bank di Indonesia (Nasional, Swasta, Digital & BPD)">
+                          {INDONESIAN_BANK_PROVIDERS.map((bank) => (
+                            <option key={bank.value} value={bank.value}>
+                              {bank.label}
+                            </option>
+                          ))}
+                        </optgroup>
+                        <optgroup label="📱 E-Wallet (Dompet Digital Indonesia)">
+                          {INDONESIAN_EWALLET_PROVIDERS.map((ew) => (
+                            <option key={ew.value} value={ew.value}>
+                              {ew.label}
+                            </option>
+                          ))}
+                        </optgroup>
+                        <optgroup label="✏️ Penyedia Lainnya">
+                          <option value={OTHER_BANK_OPTION_VALUE}>
+                            + Bank / E-Wallet Lainnya (Input Manual)
+                          </option>
+                        </optgroup>
+                      </select>
+                    </div>
+
+                    {bankSelectOption === OTHER_BANK_OPTION_VALUE && (
+                      <div className="p-2.5 rounded-lg bg-amber-50/70 border border-amber-300 space-y-1">
+                        <label className="block text-[11px] font-bold text-amber-900">
+                          Ketik Nama Bank / E-Wallet Lainnya *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={customBankNameInput}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setCustomBankNameInput(val);
+                            setFormData({
+                              ...formData,
+                              bankName: val,
+                            });
+                          }}
+                          placeholder="Contoh: Bank Muamalat / Superbank / BPD Bali"
+                          className="w-full p-2 bg-white border border-amber-300 rounded-lg text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500/30"
+                        />
+                        <span className="block text-[10px] text-amber-800">
+                          Sistem otomatis mengenali kode kliring BI-FAST/LLG dan menyimpannya ke Supabase.
+                        </span>
+                      </div>
+                    )}
                   </div>
                   <div>
-                    <label className="block text-slate-600 mb-1">Nomor Rekening</label>
+                    <label className="block text-slate-600 mb-1 font-medium">
+                      {getIndonesianBankOrEWalletInfo(
+                        bankSelectOption === OTHER_BANK_OPTION_VALUE
+                          ? customBankNameInput || formData.bankName
+                          : bankSelectOption
+                      ).isEWallet
+                        ? 'Nomor HP / Akun E-Wallet'
+                        : 'Nomor Rekening Bank'}
+                    </label>
                     <input
                       type="text"
                       value={formData.bankAccountNumber}
                       onChange={(e) =>
                         setFormData({ ...formData, bankAccountNumber: e.target.value })
                       }
-                      placeholder="1234567890"
+                      placeholder={
+                        getIndonesianBankOrEWalletInfo(
+                          bankSelectOption === OTHER_BANK_OPTION_VALUE
+                            ? customBankNameInput || formData.bankName
+                            : bankSelectOption
+                        ).isEWallet
+                          ? '081234567890'
+                          : '1234567890'
+                      }
                       className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg font-mono text-slate-800"
                     />
                   </div>
                   <div>
-                    <label className="block text-slate-600 mb-1">Nama Pemilik Rekening</label>
+                    <label className="block text-slate-600 mb-1 font-medium">
+                      Nama Pemilik Rekening / Akun
+                    </label>
                     <input
                       type="text"
                       value={formData.bankAccountHolder}
                       onChange={(e) =>
                         setFormData({ ...formData, bankAccountHolder: e.target.value })
                       }
-                      placeholder="Nama di buku tabungan"
+                      placeholder="Nama sesuai buku tabungan / akun"
                       className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg text-slate-800"
                     />
                   </div>

@@ -43,6 +43,10 @@ import {
   getPayrollSignatoriesConfig,
   generateOfficialCompanyStampDataUrl,
   generateStylizedSignatureDataUrl,
+  getIndonesianBankOrEWalletInfo,
+  matchesPayrollTransferChannel,
+  PayrollTransferChannelFilter,
+  formatBankTransferRemark,
 } from '../utils/formatters';
 import {
   PartTimeLogs,
@@ -137,6 +141,8 @@ export const PartTimePayrollSummary: React.FC<PartTimePayrollSummaryProps> = ({
   const [weekStart, setWeekStart] = useState<string>(defaultWeek.startDate);
   const [weekEnd, setWeekEnd] = useState<string>(defaultWeek.endDate);
   const [activeSubTab, setActiveSubTab] = useState<'summary' | 'logs' | 'expenses'>('summary');
+  const [transferChannelFilter, setTransferChannelFilter] =
+    useState<PayrollTransferChannelFilter>('ALL');
   const [processingEmpId, setProcessingEmpId] = useState<string | null>(null);
   const [isBulkPaying, setIsBulkPaying] = useState<boolean>(false);
   const [isPullingAttendance, setIsPullingAttendance] = useState<boolean>(false);
@@ -1181,6 +1187,138 @@ export const PartTimePayrollSummary: React.FC<PartTimePayrollSummaryProps> = ({
     }
   };
 
+  const filteredWeeklySummaryRows = useMemo(
+    () =>
+      weeklySummaryRows.filter((row) =>
+        matchesPayrollTransferChannel(row.employee.bankName, transferChannelFilter)
+      ),
+    [weeklySummaryRows, transferChannelFilter]
+  );
+
+  const buildAndDownloadPartTimeTransferCSV = (
+    channelMode: PayrollTransferChannelFilter,
+    fileSuffix: string
+  ): number => {
+    const headers = [
+      'No Rekening / Akun Tujuan',
+      'No Rekening / VA Siap Upload',
+      'Nama Pemilik Rekening',
+      'Kategori Tujuan (Bank / E-Wallet)',
+      'Nama Bank / E-Wallet',
+      'Kode Kliring / Kode Transfer',
+      'Kode BI-FAST / BIC',
+      'Jalur & Metode Transfer',
+      'Nominal THP Bersih Mingguan (Rp)',
+      'Siklus Mingguan',
+      'Jadwal Pencairan',
+      'Berita Transfer',
+    ];
+
+    const targetRows = weeklySummaryRows.filter((r) =>
+      matchesPayrollTransferChannel(r.employee.bankName, channelMode)
+    );
+
+    if (targetRows.length === 0) {
+      return 0;
+    }
+
+    const rows = targetRows.map((r) => {
+      const bankMeta = getIndonesianBankOrEWalletInfo(r.employee.bankName);
+      const rawAcc = (r.employee.bankAccountNumber || '').trim();
+      const uploadReadyAcc =
+        bankMeta.category === 'EWALLET' && bankMeta.clearingCode && rawAcc
+          ? `${bankMeta.clearingCode}${rawAcc.replace(/[^0-9]/g, '')}`
+          : rawAcc;
+      const berita = formatBankTransferRemark(
+        `PT ${weekStart} sd ${weekEnd}`,
+        'Tas Grosir Import'
+      );
+      return [
+        `'${rawAcc}`,
+        `'${uploadReadyAcc}`,
+        `"${(r.employee.bankAccountHolder || r.employee.fullName || '').replace(/"/g, '""')}"`,
+        `"${bankMeta.categoryLabel}"`,
+        `"${bankMeta.providerName}"`,
+        `'${bankMeta.clearingCode}`,
+        `"${bankMeta.biFastBic}"`,
+        `"${bankMeta.transferMethodNote}"`,
+        r.netTakeHomePay,
+        `"${weekStart} s/d ${weekEnd}"`,
+        plannedPayoutDate,
+        `"${berita}"`,
+      ];
+    });
+
+    const csvContent =
+      '\uFEFF' + [headers.join(','), ...rows.map((line) => line.join(','))].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.setAttribute('href', url);
+    link.setAttribute(
+      'download',
+      `TGI_PartTime_Transfer_${fileSuffix}_${weekStart}_sd_${weekEnd}.csv`
+    );
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    return targetRows.length;
+  };
+
+  const handleExportPartTimeTransferCSV = (
+    mode:
+      | 'ALL'
+      | 'SESAMA_BCA'
+      | 'SESAMA_MANDIRI'
+      | 'ANTAR_BANK_EWALLET'
+      | 'SPLIT_ALL_3' = 'ALL'
+  ) => {
+    if (mode === 'SPLIT_ALL_3') {
+      const countBca = buildAndDownloadPartTimeTransferCSV(
+        'SESAMA_BCA',
+        '1_Sesama_BCA_014'
+      );
+      const countMandiri = buildAndDownloadPartTimeTransferCSV(
+        'SESAMA_MANDIRI',
+        '2_Sesama_Mandiri_008'
+      );
+      const countAntar = buildAndDownloadPartTimeTransferCSV(
+        'ANTAR_BANK_EWALLET',
+        '3_AntarBank_EWallet_BIFAST_LLG'
+      );
+      const total = countBca + countMandiri + countAntar;
+      if (total === 0) {
+        showToast('Tidak ada data karyawan Part-Time untuk diekspor.');
+        return;
+      }
+      showToast(
+        `Berhasil memisahkan file transfer Part-Time: Sesama BCA (${countBca}), Sesama Mandiri (${countMandiri}), & Antar-Bank/E-Wallet BI-FAST (${countAntar})!`
+      );
+      return;
+    }
+
+    const suffixMap: Record<PayrollTransferChannelFilter, { file: string; label: string }> = {
+      ALL: { file: 'Semua_Bank_dan_EWallet', label: 'Semua Bank & E-Wallet' },
+      SESAMA_BCA: { file: 'Sesama_BCA_014', label: 'Sesama BCA (Kode 014)' },
+      SESAMA_MANDIRI: { file: 'Sesama_Mandiri_008', label: 'Sesama Mandiri (Kode 008)' },
+      ANTAR_BANK_EWALLET: {
+        file: 'AntarBank_EWallet_BIFAST_LLG',
+        label: 'Transfer Antar-Bank / E-Wallet (BI-FAST / LLG)',
+      },
+    };
+
+    const meta = suffixMap[mode];
+    const count = buildAndDownloadPartTimeTransferCSV(mode, meta.file);
+    if (count === 0) {
+      showToast(`Tidak ada karyawan Part-Time pada kategori "${meta.label}".`);
+      return;
+    }
+    showToast(
+      `File CSV Transfer Part-Time (${meta.label}) lengkap dengan Kode Kliring/BI-FAST untuk ${count} karyawan berhasil diunduh!`
+    );
+  };
+
   const handleExportWeeklyCSV = () => {
     const headers = [
       'NIK',
@@ -1196,37 +1334,63 @@ export const PartTimePayrollSummary: React.FC<PartTimePayrollSummaryProps> = ({
       'Tarif Normal / Jam (Rp)',
       'Tarif Lembur / Jam (Rp)',
       'Gaji Kotor Mingguan (Rp)',
+      'Gaji Bersih THP Mingguan (Rp)',
       'Status Pembayaran',
-      'Bank & No Rekening',
+      'Kategori Tujuan (Bank / E-Wallet)',
+      'Bank / E-Wallet Tujuan',
+      'Kode Kliring / Transfer',
+      'Kode BI-FAST / BIC',
+      'Jalur Transfer',
+      'No Rekening / Akun',
+      'No Rekening / VA Siap Upload',
+      'Nama Pemilik Rekening',
     ];
 
-    const rows = weeklySummaryRows.map((r) => [
-      r.employee.nik,
-      `"${r.employee.fullName}"`,
-      `"${r.employee.department}"`,
-      weekStart,
-      weekEnd,
-      plannedPayoutDate,
-      r.totalDaysWorked,
-      r.normalHoursWorked,
-      r.overtimeHoursWorked,
-      r.totalHoursWorked,
-      r.hourlyRate,
-      r.overtimeRate,
-      r.grossPay,
-      r.isFullyPaid ? 'Paid (Flexible Payout)' : r.totalHoursWorked > 0 ? 'Unpaid' : 'Belum Ada Jam',
-      `"${r.employee.bankName} ${r.employee.bankAccountNumber} a/n ${r.employee.bankAccountHolder}"`,
-    ]);
+    const rows = filteredWeeklySummaryRows.map((r) => {
+      const bankMeta = getIndonesianBankOrEWalletInfo(r.employee.bankName);
+      const rawAcc = (r.employee.bankAccountNumber || '').trim();
+      const uploadReadyAcc =
+        bankMeta.category === 'EWALLET' && bankMeta.clearingCode && rawAcc
+          ? `${bankMeta.clearingCode}${rawAcc.replace(/[^0-9]/g, '')}`
+          : rawAcc;
+      return [
+        r.employee.nik,
+        `"${r.employee.fullName}"`,
+        `"${r.employee.department}"`,
+        weekStart,
+        weekEnd,
+        plannedPayoutDate,
+        r.totalDaysWorked,
+        r.normalHoursWorked,
+        r.overtimeHoursWorked,
+        r.totalHoursWorked,
+        r.hourlyRate,
+        r.overtimeRate,
+        r.grossPay,
+        r.netTakeHomePay,
+        r.isFullyPaid ? 'Paid (Flexible Payout)' : r.totalHoursWorked > 0 ? 'Unpaid' : 'Belum Ada Jam',
+        `"${bankMeta.categoryLabel}"`,
+        `"${bankMeta.providerName}"`,
+        `'${bankMeta.clearingCode}`,
+        `"${bankMeta.biFastBic}"`,
+        `"${bankMeta.transferChannelLabel}"`,
+        `'${rawAcc}`,
+        `'${uploadReadyAcc}`,
+        `"${(r.employee.bankAccountHolder || r.employee.fullName || '').replace(/"/g, '""')}"`,
+      ];
+    });
 
-    const csv =
-      'data:text/csv;charset=utf-8,' +
-      [headers.join(','), ...rows.map((line) => line.join(','))].join('\n');
+    const csvContent =
+      '\uFEFF' + [headers.join(','), ...rows.map((line) => line.join(','))].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.setAttribute('href', encodeURI(csv));
+    link.setAttribute('href', url);
     link.setAttribute('download', `TGI_PartTime_FlexiblePayout_${weekStart}_sd_${weekEnd}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -1287,6 +1451,16 @@ export const PartTimePayrollSummary: React.FC<PartTimePayrollSummaryProps> = ({
             >
               <Download className="w-4 h-4 text-orange-300" />
               <span>Ekspor CSV Mingguan</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleExportPartTimeTransferCSV('SPLIT_ALL_3')}
+              className="px-3.5 py-2.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              title="Pisahkan otomatis file CSV transfer menjadi 3 file: Sesama BCA (014), Sesama Mandiri (008), dan Antar-Bank/E-Wallet (BI-FAST/LLG)"
+            >
+              <Building2 className="w-4 h-4 text-emerald-300" />
+              <span>Pisah 3 File Transfer (BCA / Mandiri / BI-FAST)</span>
             </button>
 
             {Boolean(aggregateTotals.totalUnpaid > 0) && (
@@ -1542,6 +1716,42 @@ export const PartTimePayrollSummary: React.FC<PartTimePayrollSummaryProps> = ({
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <select
+                value={transferChannelFilter}
+                onChange={(e) =>
+                  setTransferChannelFilter(e.target.value as PayrollTransferChannelFilter)
+                }
+                className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-bold cursor-pointer focus:outline-none"
+                title="Filter Jalur Transfer Bank atau E-Wallet Part-Time"
+              >
+                <option value="ALL">Semua Jalur Transfer (Bank &amp; E-Wallet)</option>
+                <option value="SESAMA_BCA">Sesama BCA (Kode 014)</option>
+                <option value="SESAMA_MANDIRI">Sesama Mandiri (Kode 008)</option>
+                <option value="ANTAR_BANK_EWALLET">
+                  Transfer Antar-Bank &amp; E-Wallet (BI-FAST / LLG)
+                </option>
+              </select>
+              <button
+                type="button"
+                onClick={() =>
+                  handleExportPartTimeTransferCSV(
+                    transferChannelFilter === 'ALL' ? 'ALL' : transferChannelFilter
+                  )
+                }
+                className="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                title="Unduh file CSV Transfer sesuai jalur terpilih lengkap dengan Kode Kliring & BI-FAST"
+              >
+                <Building2 className="w-3.5 h-3.5 text-amber-700" />
+                <span>
+                  {transferChannelFilter === 'SESAMA_BCA'
+                    ? 'CSV Sesama BCA (014)'
+                    : transferChannelFilter === 'SESAMA_MANDIRI'
+                    ? 'CSV Sesama Mandiri (008)'
+                    : transferChannelFilter === 'ANTAR_BANK_EWALLET'
+                    ? 'CSV Antar-Bank / E-Wallet (BI-FAST)'
+                    : 'CSV Transfer Multi-Bank'}
+                </span>
+              </button>
               <button
                 type="button"
                 disabled={isPullingAttendance}
@@ -1577,7 +1787,7 @@ export const PartTimePayrollSummary: React.FC<PartTimePayrollSummaryProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {weeklySummaryRows.map((row) => {
+                {filteredWeeklySummaryRows.map((row) => {
                   const isProcessing = processingEmpId === row.employee.id;
                   return (
                     <tr key={row.employee.id} className="hover:bg-slate-50/80 transition-colors">
@@ -1657,12 +1867,33 @@ export const PartTimePayrollSummary: React.FC<PartTimePayrollSummaryProps> = ({
                       </td>
 
                       <td className="py-3.5 px-4">
-                        <span className="font-semibold text-slate-800 block">
-                          {row.employee.bankName} - {row.employee.bankAccountNumber || '-'}
-                        </span>
-                        <span className="text-[10px] text-slate-400">
-                          a/n {row.employee.bankAccountHolder || row.employee.fullName}
-                        </span>
+                        {(() => {
+                          const bankMeta = getIndonesianBankOrEWalletInfo(row.employee.bankName);
+                          return (
+                            <div className="space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span
+                                  className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                                    bankMeta.category === 'EWALLET'
+                                      ? 'bg-purple-50 text-purple-800 border-purple-200'
+                                      : 'bg-amber-50 text-amber-900 border-amber-200'
+                                  }`}
+                                >
+                                  {bankMeta.providerName}
+                                </span>
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[10px] font-semibold">
+                                  Kode: {bankMeta.clearingCode}
+                                </span>
+                              </div>
+                              <span className="font-mono font-semibold text-slate-800 block text-[11px]">
+                                {row.employee.bankAccountNumber || '-'}
+                              </span>
+                              <span className="text-[10px] text-slate-400 block">
+                                a/n {row.employee.bankAccountHolder || row.employee.fullName}
+                              </span>
+                            </div>
+                          );
+                        })()}
                       </td>
 
                       <td className="py-3.5 px-4 text-center">

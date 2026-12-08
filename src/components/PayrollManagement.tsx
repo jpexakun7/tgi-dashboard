@@ -64,6 +64,9 @@ import {
   formatCutOffPeriodRange,
   getMonthlyCutoffDateRange,
   isPayrollPeriodPastCutoff,
+  getIndonesianBankOrEWalletInfo,
+  matchesPayrollTransferChannel,
+  PayrollTransferChannelFilter,
 } from '../utils/formatters';
 import {
   getPayslipWhatsAppUrl,
@@ -122,6 +125,8 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
 }) => {
   const [search, setSearch] = useState('');
   const [selectedDept, setSelectedDept] = useState('ALL');
+  const [selectedTransferChannelFilter, setSelectedTransferChannelFilter] =
+    useState<PayrollTransferChannelFilter>('ALL');
   const [isPenaltyConfigOpen, setIsPenaltyConfigOpen] = useState(false);
 
   const isPastCutoffArchive = React.useMemo(
@@ -295,37 +300,55 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
   const totalTakeHomePay = validPayrolls.reduce((acc, curr) => acc + curr.takeHomePay, 0);
   const totalPph21 = validPayrolls.reduce((acc, curr) => acc + curr.pph21TER, 0);
 
-  // Bank Transfer File Export (Format Transfer Bank KlikBCA Bisnis / Mandiri MCM CSV)
-  // Kolom wajib: No Rekening, Nama Pemilik Rekening, Bank, Nominal THP Bersih, Berita Transfer ("Gaji Okt 2026 Tas Grosir Import")
-  const handleDownloadBankTransferCSV = (bankType: 'BCA_MANDIRI' | 'BCA' | 'Mandiri' = 'BCA_MANDIRI') => {
+  // Bank & E-Wallet Transfer File Export (Format Transfer Bank KlikBCA Bisnis / Mandiri MCM / BI-FAST / LLG CSV)
+  const buildAndDownloadTransferCSVFile = (
+    channelMode: PayrollTransferChannelFilter,
+    fileSuffix: string
+  ): number => {
     const headers = [
-      'No Rekening',
+      'No Rekening / Akun Tujuan',
+      'No Rekening / VA Siap Upload',
       'Nama Pemilik Rekening',
-      'Bank',
-      'Nominal THP Bersih',
+      'Kategori Tujuan (Bank / E-Wallet)',
+      'Nama Bank / E-Wallet',
+      'Kode Kliring / Kode Transfer',
+      'Kode BI-FAST / BIC',
+      'Jalur & Metode Transfer',
+      'Nominal THP Bersih (Rp)',
       'Berita Transfer',
     ];
 
     const targetRecords = validPayrolls.filter((p) => {
       const emp = employees.find((e) => e.id === p.employeeId);
       if (!emp) return false;
-      if (bankType === 'BCA') return emp.bankName === 'BCA';
-      if (bankType === 'Mandiri') return emp.bankName === 'Mandiri';
-      return true;
+      return matchesPayrollTransferChannel(emp.bankName, channelMode);
     });
 
-    const recordsToUse = targetRecords.length > 0 ? targetRecords : validPayrolls;
+    if (targetRecords.length === 0) {
+      return 0;
+    }
 
-    const rows = recordsToUse.map((p) => {
+    const rows = targetRecords.map((p) => {
       const emp = employees.find((e) => e.id === p.employeeId);
+      const bankMeta = getIndonesianBankOrEWalletInfo(emp?.bankName);
+      const rawAcc = (emp?.bankAccountNumber || '').trim();
+      const uploadReadyAcc =
+        bankMeta.category === 'EWALLET' && bankMeta.clearingCode && rawAcc
+          ? `${bankMeta.clearingCode}${rawAcc.replace(/[^0-9]/g, '')}`
+          : rawAcc;
       const beritaTransfer = formatBankTransferRemark(
         p.period || companyConfig.currentPayrollPeriod,
         'Tas Grosir Import'
       );
       return [
-        `'${emp?.bankAccountNumber || ''}`,
+        `'${rawAcc}`,
+        `'${uploadReadyAcc}`,
         `"${(emp?.bankAccountHolder || emp?.fullName || '').replace(/"/g, '""')}"`,
-        `"${emp?.bankName || 'BCA'}"`,
+        `"${bankMeta.categoryLabel}"`,
+        `"${bankMeta.providerName}"`,
+        `'${bankMeta.clearingCode}`,
+        `"${bankMeta.biFastBic}"`,
+        `"${bankMeta.transferMethodNote}"`,
         p.takeHomePay,
         `"${beritaTransfer}"`,
       ];
@@ -337,21 +360,66 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    const suffix = bankType === 'BCA_MANDIRI' ? 'BCA_Mandiri' : bankType;
     link.setAttribute('href', url);
     link.setAttribute(
       'download',
-      `TGI_Format_Transfer_Bank_${suffix}_${companyConfig.currentPayrollPeriod.replace(/\s+/g, '_')}.csv`
+      `TGI_Format_Transfer_${fileSuffix}_${companyConfig.currentPayrollPeriod.replace(/\s+/g, '_')}.csv`
     );
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
+    return targetRecords.length;
+  };
+
+  const handleDownloadBankTransferCSV = (
+    mode:
+      | 'ALL'
+      | 'SESAMA_BCA'
+      | 'SESAMA_MANDIRI'
+      | 'ANTAR_BANK_EWALLET'
+      | 'SPLIT_ALL_3' = 'ALL'
+  ) => {
+    if (mode === 'SPLIT_ALL_3') {
+      const countBca = buildAndDownloadTransferCSVFile('SESAMA_BCA', '1_Sesama_BCA_014');
+      const countMandiri = buildAndDownloadTransferCSVFile(
+        'SESAMA_MANDIRI',
+        '2_Sesama_Mandiri_008'
+      );
+      const countAntar = buildAndDownloadTransferCSVFile(
+        'ANTAR_BANK_EWALLET',
+        '3_AntarBank_EWallet_BIFAST_LLG'
+      );
+      const totalExported = countBca + countMandiri + countAntar;
+      if (totalExported === 0) {
+        showToast('Tidak ada data payroll aktif untuk diekspor.');
+        return;
+      }
+      showToast(
+        `Berhasil memisahkan file transfer: Sesama BCA (${countBca}), Sesama Mandiri (${countMandiri}), & Antar-Bank/E-Wallet BI-FAST (${countAntar})!`
+      );
+      return;
+    }
+
+    const suffixMap: Record<PayrollTransferChannelFilter, { file: string; label: string }> = {
+      ALL: { file: 'Semua_Bank_dan_EWallet', label: 'Semua Bank & E-Wallet' },
+      SESAMA_BCA: { file: 'Sesama_BCA_014', label: 'Sesama BCA (Kode 014)' },
+      SESAMA_MANDIRI: { file: 'Sesama_Mandiri_008', label: 'Sesama Mandiri (Kode 008)' },
+      ANTAR_BANK_EWALLET: {
+        file: 'AntarBank_EWallet_BIFAST_LLG',
+        label: 'Transfer Antar-Bank / E-Wallet (BI-FAST / LLG)',
+      },
+    };
+
+    const meta = suffixMap[mode];
+    const count = buildAndDownloadTransferCSVFile(mode, meta.file);
+    if (count === 0) {
+      showToast(`Tidak ada karyawan pada kategori "${meta.label}" di periode ini.`);
+      return;
+    }
 
     showToast(
-      `Format Transfer Bank (CSV ${
-        bankType === 'BCA_MANDIRI' ? 'BCA/Mandiri' : bankType
-      }) untuk ${recordsToUse.length} karyawan berhasil diunduh!`
+      `File CSV Transfer (${meta.label}) lengkap dengan Kode Kliring/BI-FAST untuk ${count} karyawan berhasil diunduh!`
     );
   };
 
@@ -615,11 +683,16 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
       emp.fullName.toLowerCase().includes(search.toLowerCase()) ||
       emp.nik.toLowerCase().includes(search.toLowerCase()) ||
       p.referenceNumber.toLowerCase().includes(search.toLowerCase()) ||
-      (emp.department || '').toLowerCase().includes(search.toLowerCase());
+      (emp.department || '').toLowerCase().includes(search.toLowerCase()) ||
+      (emp.bankName || '').toLowerCase().includes(search.toLowerCase());
 
     const matchDept = selectedDept === 'ALL' || emp.department === selectedDept;
+    const matchChannel = matchesPayrollTransferChannel(
+      emp.bankName,
+      selectedTransferChannelFilter
+    );
 
-    return matchSearch && matchDept;
+    return matchSearch && matchDept && matchChannel;
   });
 
   return (
@@ -845,27 +918,27 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
             </button>
 
             {isExportMenuOpen && (
-              <div className="absolute right-0 mt-2 w-80 bg-white rounded-2xl shadow-xl border border-slate-200 py-2 z-30 animate-in fade-in zoom-in-95">
+              <div className="absolute right-0 mt-2 w-88 bg-white rounded-2xl shadow-xl border border-slate-200 py-2 z-30 animate-in fade-in zoom-in-95">
                 <div className="px-3 py-1.5 border-b border-slate-100">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Format Transfer Bank (KlikBCA Bisnis / Mandiri MCM)
+                    Format Transfer Multi-Bank &amp; E-Wallet (Kode Kliring &amp; BI-FAST)
                   </span>
                 </div>
                 <button
                   type="button"
                   onClick={() => {
                     setIsExportMenuOpen(false);
-                    handleDownloadBankTransferCSV('BCA_MANDIRI');
+                    handleDownloadBankTransferCSV('SPLIT_ALL_3');
                   }}
-                  className="w-full px-3 py-2.5 text-left text-xs font-medium text-slate-800 hover:bg-amber-50 hover:text-amber-950 flex items-start gap-2.5 cursor-pointer bg-amber-50/40"
+                  className="w-full px-3 py-2.5 text-left text-xs font-medium text-slate-800 hover:bg-amber-50 hover:text-amber-950 flex items-start gap-2.5 cursor-pointer bg-amber-50/60 border-b border-amber-100"
                 >
                   <Building2 className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                   <div>
                     <span className="block font-bold text-amber-900">
-                      Unduh Format Transfer Bank (CSV BCA/Mandiri)
+                      Pisahkan Otomatis 3 File Transfer (BCA / Mandiri / BI-FAST)
                     </span>
                     <span className="text-[10px] text-slate-500 block leading-snug mt-0.5">
-                      Kolom: No Rekening, Nama Pemilik Rekening, Bank, Nominal THP Bersih, Berita Transfer (&ldquo;{formatBankTransferRemark(companyConfig.currentPayrollPeriod, 'Tas Grosir Import')}&rdquo;)
+                      Otomatis mengunduh file terpisah untuk Sesama BCA (014), Sesama Mandiri (008), dan Antar-Bank/E-Wallet (BI-FAST/LLG) agar siap upload tanpa error.
                     </span>
                   </div>
                 </button>
@@ -873,23 +946,65 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
                   type="button"
                   onClick={() => {
                     setIsExportMenuOpen(false);
-                    handleDownloadBankTransferCSV('BCA');
+                    handleDownloadBankTransferCSV('SESAMA_BCA');
                   }}
-                  className="w-full px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
+                  className="w-full px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center justify-between gap-2 cursor-pointer"
                 >
-                  <Download className="w-4 h-4 text-amber-600 shrink-0" />
-                  <span>Khusus Rekening KlikBCA Bisnis (CSV)</span>
+                  <span className="flex items-center gap-2">
+                    <Download className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>1. Khusus Sesama BCA — KlikBCA Bisnis (CSV)</span>
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-mono text-[10px] font-bold">
+                    014
+                  </span>
                 </button>
                 <button
                   type="button"
                   onClick={() => {
                     setIsExportMenuOpen(false);
-                    handleDownloadBankTransferCSV('Mandiri');
+                    handleDownloadBankTransferCSV('SESAMA_MANDIRI');
                   }}
-                  className="w-full px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
+                  className="w-full px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center justify-between gap-2 cursor-pointer"
                 >
-                  <Download className="w-4 h-4 text-blue-600 shrink-0" />
-                  <span>Khusus Rekening Mandiri MCM (CSV)</span>
+                  <span className="flex items-center gap-2">
+                    <Download className="w-4 h-4 text-blue-600 shrink-0" />
+                    <span>2. Khusus Sesama Mandiri — Kopra / MCM (CSV)</span>
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200 font-mono text-[10px] font-bold">
+                    008
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsExportMenuOpen(false);
+                    handleDownloadBankTransferCSV('ANTAR_BANK_EWALLET');
+                  }}
+                  className="w-full px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <Download className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>3. Transfer Antar-Bank &amp; E-Wallet (BI-FAST / LLG)</span>
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono text-[10px] font-bold">
+                    BI-FAST
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsExportMenuOpen(false);
+                    handleDownloadBankTransferCSV('ALL');
+                  }}
+                  className="w-full px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <Download className="w-4 h-4 text-slate-500 shrink-0" />
+                    <span>4. Gabungan Semua Bank &amp; E-Wallet + Kode Kliring (CSV)</span>
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[10px] font-bold">
+                    ALL
+                  </span>
                 </button>
 
                 <div className="my-1 border-t border-slate-100" />
@@ -1366,15 +1481,57 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
             })}
           </select>
 
-          {/* Quick Transfer Bank CSV Export */}
+          <select
+            value={selectedTransferChannelFilter}
+            onChange={(e) =>
+              setSelectedTransferChannelFilter(
+                e.target.value as PayrollTransferChannelFilter
+              )
+            }
+            className="px-3 py-2 text-xs bg-amber-50/70 border border-amber-300 rounded-xl text-amber-950 font-semibold focus:outline-hidden focus:ring-2 focus:ring-amber-500/20 cursor-pointer"
+            title="Filter jalur transfer bank atau e-wallet"
+          >
+            <option value="ALL">Semua Jalur Transfer (Bank &amp; E-Wallet)</option>
+            <option value="SESAMA_BCA">Sesama BCA (Kode Kliring 014)</option>
+            <option value="SESAMA_MANDIRI">Sesama Mandiri (Kode Kliring 008)</option>
+            <option value="ANTAR_BANK_EWALLET">
+              Transfer Antar-Bank &amp; E-Wallet (BI-FAST / LLG)
+            </option>
+          </select>
+
+          {/* Quick Transfer Bank CSV Export (Mengikuti filter jalur atau Pisah 3 File) */}
           <button
             type="button"
-            onClick={() => handleDownloadBankTransferCSV('BCA_MANDIRI')}
+            onClick={() =>
+              handleDownloadBankTransferCSV(
+                selectedTransferChannelFilter === 'ALL'
+                  ? 'ALL'
+                  : selectedTransferChannelFilter
+              )
+            }
             className="px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
-            title="Unduh Format Transfer Bank (CSV BCA/Mandiri) siap upload ke KlikBCA Bisnis / Mandiri MCM"
+            title="Unduh Format Transfer Bank & E-Wallet lengkap dengan Kode Kliring & BI-FAST"
           >
             <Building2 className="w-3.5 h-3.5 text-amber-700" />
-            <span>Unduh Format Transfer Bank (CSV BCA/Mandiri)</span>
+            <span>
+              {selectedTransferChannelFilter === 'SESAMA_BCA'
+                ? 'CSV Transfer Sesama BCA (014)'
+                : selectedTransferChannelFilter === 'SESAMA_MANDIRI'
+                ? 'CSV Transfer Sesama Mandiri (008)'
+                : selectedTransferChannelFilter === 'ANTAR_BANK_EWALLET'
+                ? 'CSV Antar-Bank & E-Wallet (BI-FAST/LLG)'
+                : 'Unduh CSV Transfer Multi-Bank'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleDownloadBankTransferCSV('SPLIT_ALL_3')}
+            className="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
+            title="Pisahkan otomatis menjadi 3 file CSV (Sesama BCA, Sesama Mandiri, dan Antar-Bank/E-Wallet BI-FAST/LLG)"
+          >
+            <Download className="w-3.5 h-3.5 text-emerald-700" />
+            <span>Pisah 3 File Transfer</span>
           </button>
 
           {/* Quick CSV Export */}
@@ -1493,8 +1650,30 @@ export const PayrollManagement: React.FC<PayrollManagementProps> = ({
                             {emp?.fullName}
                           </span>
                           <span className="text-[11px] text-slate-500 block">
-                            {emp?.role} • {emp?.bankName} ({emp?.bankAccountNumber || '-'})
+                            {emp?.role}
                           </span>
+                          {(() => {
+                            const bankMeta = getIndonesianBankOrEWalletInfo(emp?.bankName);
+                            return (
+                              <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                                <span
+                                  className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                                    bankMeta.category === 'EWALLET'
+                                      ? 'bg-purple-50 text-purple-800 border-purple-200'
+                                      : 'bg-amber-50 text-amber-900 border-amber-200'
+                                  }`}
+                                >
+                                  {bankMeta.providerName}
+                                </span>
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[10px] font-semibold">
+                                  Kode: {bankMeta.clearingCode}
+                                </span>
+                                <span className="font-mono text-[11px] text-slate-700 font-semibold">
+                                  {emp?.bankAccountNumber || '-'}
+                                </span>
+                              </div>
+                            );
+                          })()}
                           {bankCheck.isInvalid && (
                             <div className="pt-0.5">
                               <span

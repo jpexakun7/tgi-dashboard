@@ -125,6 +125,12 @@ import {
   isPayrollPeriodPastCutoff,
   filterOvertimeRequestsForPeriod,
   getEmployeeBranch,
+  INDONESIAN_BANK_PROVIDERS,
+  INDONESIAN_EWALLET_PROVIDERS,
+  OTHER_BANK_OPTION_VALUE,
+  isPresetBankOrEWallet,
+  getBankSelectOptionValue,
+  getIndonesianBankOrEWalletInfo,
 } from '../utils/formatters';
 import { OfficialPayslipDocument, computeOfficialPayslipData } from './PayslipModal';
 import { formatWhatsAppPhone } from '../utils/notificationHelper';
@@ -6736,27 +6742,83 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
                   Rekening Bank Penerima Gaji
                 </h4>
 
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block font-medium text-slate-600 mb-1">Nama Bank</label>
-                    <select
-                      value={profileForm.bankName}
-                      onChange={(e) => setProfileForm({ ...profileForm, bankName: e.target.value as any })}
-                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-hidden"
-                    >
-                      <option value="BCA">BCA (Bank Central Asia)</option>
-                      <option value="Mandiri">Bank Mandiri</option>
-                      <option value="BRI">Bank Rakyat Indonesia (BRI)</option>
-                      <option value="BNI">Bank Negara Indonesia (BNI)</option>
-                    </select>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="space-y-2">
+                    <div>
+                      <label className="block font-medium text-slate-600 mb-1">
+                        Nama Bank / E-Wallet
+                      </label>
+                      <select
+                        value={getBankSelectOptionValue(profileForm.bankName)}
+                        onChange={(e) => {
+                          const selected = e.target.value;
+                          if (selected === OTHER_BANK_OPTION_VALUE) {
+                            const nextCustom = isPresetBankOrEWallet(profileForm.bankName)
+                              ? ''
+                              : profileForm.bankName;
+                            setProfileForm({ ...profileForm, bankName: nextCustom as any });
+                          } else {
+                            setProfileForm({ ...profileForm, bankName: selected as any });
+                          }
+                        }}
+                        className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-hidden font-semibold"
+                      >
+                        <optgroup label="🏦 Bank di Indonesia (Nasional, Swasta, Digital & BPD)">
+                          {INDONESIAN_BANK_PROVIDERS.map((bank) => (
+                            <option key={bank.value} value={bank.value}>
+                              {bank.label}
+                            </option>
+                          ))}
+                        </optgroup>
+                        <optgroup label="📱 E-Wallet (Dompet Digital Indonesia)">
+                          {INDONESIAN_EWALLET_PROVIDERS.map((ew) => (
+                            <option key={ew.value} value={ew.value}>
+                              {ew.label}
+                            </option>
+                          ))}
+                        </optgroup>
+                        <optgroup label="✏️ Penyedia Lainnya">
+                          <option value={OTHER_BANK_OPTION_VALUE}>
+                            + Bank / E-Wallet Lainnya (Input Manual)
+                          </option>
+                        </optgroup>
+                      </select>
+                    </div>
+                    {getBankSelectOptionValue(profileForm.bankName) === OTHER_BANK_OPTION_VALUE && (
+                      <div className="p-2 rounded-xl bg-amber-50/70 border border-amber-300 space-y-1">
+                        <label className="block text-[10px] font-bold text-amber-900">
+                          Ketik Nama Bank / E-Wallet Lainnya *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          placeholder="Contoh: Bank Muamalat / Superbank"
+                          value={
+                            isPresetBankOrEWallet(profileForm.bankName)
+                              ? ''
+                              : profileForm.bankName || ''
+                          }
+                          onChange={(e) =>
+                            setProfileForm({ ...profileForm, bankName: e.target.value as any })
+                          }
+                          className="w-full p-2 bg-white border border-amber-300 rounded-lg text-xs font-semibold text-slate-900"
+                        />
+                      </div>
+                    )}
                   </div>
                   <div>
-                    <label className="block font-medium text-slate-600 mb-1">Nomor Rekening</label>
+                    <label className="block font-medium text-slate-600 mb-1">
+                      {getIndonesianBankOrEWalletInfo(profileForm.bankName).isEWallet
+                        ? 'Nomor HP / Akun E-Wallet'
+                        : 'Nomor Rekening Bank'}
+                    </label>
                     <input
                       type="text"
                       required
                       value={profileForm.bankAccountNumber}
-                      onChange={(e) => setProfileForm({ ...profileForm, bankAccountNumber: e.target.value })}
+                      onChange={(e) =>
+                        setProfileForm({ ...profileForm, bankAccountNumber: e.target.value })
+                      }
                       className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-hidden font-mono"
                     />
                   </div>

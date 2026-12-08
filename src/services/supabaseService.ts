@@ -306,6 +306,9 @@ export function saveEmployeeEmploymentMetaLocal(emp: Partial<Employee>): void {
             workDaysPerWeek: resolvedWorkDaysPerWeek,
             branch: resolvedBranch,
             cabang: resolvedBranch,
+            ...(emp.bankName ? { bankName: emp.bankName } : {}),
+            ...(emp.bankAccountNumber ? { bankAccountNumber: emp.bankAccountNumber } : {}),
+            ...(emp.bankAccountHolder ? { bankAccountHolder: emp.bankAccountHolder } : {}),
             ...(emp.remainingLeaveDays !== undefined && emp.remainingLeaveDays !== null
               ? {
                   remainingLeaveDays: Math.max(0, Math.round(Number(emp.remainingLeaveDays) || 0)),
@@ -696,10 +699,13 @@ export function employeeToDb(emp: Employee) {
         }
         return undefined;
       })(),
+      _bankName: (emp.bankName || 'BCA').trim() || 'BCA',
+      _bankAccountNumber: (emp.bankAccountNumber || '').trim(),
+      _bankAccountHolder: (emp.bankAccountHolder || emp.fullName || '').trim(),
     },
-    bank_name: emp.bankName || 'BCA',
-    bank_account_number: emp.bankAccountNumber || '',
-    bank_account_holder: emp.bankAccountHolder || emp.fullName,
+    bank_name: (emp.bankName || 'BCA').trim() || 'BCA',
+    bank_account_number: (emp.bankAccountNumber || '').trim(),
+    bank_account_holder: (emp.bankAccountHolder || emp.fullName || '').trim(),
     npwp: emp.npwp || '00.000.000.0-000.000',
     ptkp_status: emp.ptkpStatus || 'TK/0',
     bpjs_kesehatan_no: emp.bpjsKesehatanNo || '0001000000000',
@@ -1066,9 +1072,19 @@ export function dbToEmployee(row: any): Employee {
             )
           : Number(rawAllowances.meal) || 0,
     },
-    bankName: row.bank_name || 'BCA',
-    bankAccountNumber: row.bank_account_number || '',
-    bankAccountHolder: row.bank_account_holder || '',
+    bankName:
+      (row.bank_name && String(row.bank_name).trim()) ||
+      (rawAllowances._bankName && String(rawAllowances._bankName).trim()) ||
+      'BCA',
+    bankAccountNumber:
+      (row.bank_account_number && String(row.bank_account_number).trim()) ||
+      (rawAllowances._bankAccountNumber && String(rawAllowances._bankAccountNumber).trim()) ||
+      '',
+    bankAccountHolder:
+      (row.bank_account_holder && String(row.bank_account_holder).trim()) ||
+      (rawAllowances._bankAccountHolder && String(rawAllowances._bankAccountHolder).trim()) ||
+      row.full_name ||
+      '',
     npwp: row.npwp || '00.000.000.0-000.000',
     ptkpStatus: row.ptkp_status || 'TK/0',
     bpjsKesehatanNo: row.bpjs_kesehatan_no || '0001000000000',
@@ -1629,6 +1645,9 @@ export async function syncEmployeeLiveColumnsToSupabase(emp: Employee): Promise<
       .from('employees')
       .update({
         ...extendedPayload,
+        bank_name: fullDbRow.bank_name,
+        bank_account_number: fullDbRow.bank_account_number,
+        bank_account_holder: fullDbRow.bank_account_holder,
         employment_status: empStatus,
         remaining_leave_days: fullDbRow.remaining_leave_days,
         allowances: fullDbRow.allowances,
@@ -1660,6 +1679,9 @@ export async function syncEmployeeLiveColumnsToSupabase(emp: Employee): Promise<
       await supabase
         .from('employees')
         .update({
+          bank_name: fullDbRow.bank_name,
+          bank_account_number: fullDbRow.bank_account_number,
+          bank_account_holder: fullDbRow.bank_account_holder,
           employment_status: empStatus,
           remaining_leave_days: fullDbRow.remaining_leave_days,
           allowances: fullDbRow.allowances,
