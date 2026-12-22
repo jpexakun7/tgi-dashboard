@@ -250,9 +250,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
     {
       id: 'settings' as ActiveTab,
-      label: 'Setting PIN & Sistem',
+      label: 'Setting Kata Sandi & Sistem',
       icon: Settings,
-      badge: 'PIN Akun',
+      badge: 'Kata Sandi',
       badgeColor: 'bg-purple-100 text-purple-800',
       path: 'settings',
     },

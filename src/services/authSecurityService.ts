@@ -63,6 +63,145 @@ export function getMappedAdminRoleByEmail(email?: string | null): string | undef
 
 export const MAX_PIN_ATTEMPTS = 5;
 export const PIN_LOCKOUT_DURATION_MS = 5 * 60 * 1000; // 5 menit
+export const PASSWORD_MIN_LENGTH = 6;
+export const PASSWORD_MAX_LENGTH = 64;
+
+export interface PasswordValidationResult {
+  isValid: boolean;
+  valid: boolean;
+  hasMinLength: boolean;
+  hasLetter: boolean;
+  hasNumber: boolean;
+  hasSymbol: boolean;
+  checks: {
+    minLength: boolean;
+    hasLetter: boolean;
+    hasNumber: boolean;
+    hasSymbol: boolean;
+  };
+  errorMessage?: string;
+  message: string;
+}
+
+/**
+ * Validasi kebijakan Kata Sandi:
+ * Minimal 6 karakter, wajib mengandung huruf, angka, dan simbol.
+ */
+export function validatePasswordPolicy(password: string): PasswordValidationResult {
+  const trimmed = (password || '').trim();
+  const hasMinLength = trimmed.length >= PASSWORD_MIN_LENGTH && trimmed.length <= PASSWORD_MAX_LENGTH;
+  const hasLetter = /[a-zA-Z]/.test(trimmed);
+  const hasNumber = /\d/.test(trimmed);
+  const hasSymbol = /[^a-zA-Z0-9\s]/.test(trimmed);
+  const checks = {
+    minLength: hasMinLength,
+    hasLetter,
+    hasNumber,
+    hasSymbol,
+  };
+
+  if (trimmed.length < PASSWORD_MIN_LENGTH) {
+    const msg = `Kata sandi minimal ${PASSWORD_MIN_LENGTH} karakter dan harus mengandung kombinasi huruf, angka, serta simbol.`;
+    return {
+      isValid: false,
+      valid: false,
+      hasMinLength: false,
+      hasLetter,
+      hasNumber,
+      hasSymbol,
+      checks: { ...checks, minLength: false },
+      errorMessage: msg,
+      message: msg,
+    };
+  }
+  if (trimmed.length > PASSWORD_MAX_LENGTH) {
+    const msg = `Kata sandi maksimal ${PASSWORD_MAX_LENGTH} karakter.`;
+    return {
+      isValid: false,
+      valid: false,
+      hasMinLength: false,
+      hasLetter,
+      hasNumber,
+      hasSymbol,
+      checks: { ...checks, minLength: false },
+      errorMessage: msg,
+      message: msg,
+    };
+  }
+  if (!hasLetter || !hasNumber || !hasSymbol) {
+    const missing: string[] = [];
+    if (!hasLetter) missing.push('huruf');
+    if (!hasNumber) missing.push('angka');
+    if (!hasSymbol) missing.push('simbol (contoh: !@#$%^&*)');
+    const msg = `Kata sandi wajib mengandung kombinasi ${missing.join(', ')} (minimal ${PASSWORD_MIN_LENGTH} karakter).`;
+    return {
+      isValid: false,
+      valid: false,
+      hasMinLength,
+      hasLetter,
+      hasNumber,
+      hasSymbol,
+      checks,
+      errorMessage: msg,
+      message: msg,
+    };
+  }
+
+  return {
+    isValid: true,
+    valid: true,
+    hasMinLength: true,
+    hasLetter: true,
+    hasNumber: true,
+    hasSymbol: true,
+    checks: {
+      minLength: true,
+      hasLetter: true,
+      hasNumber: true,
+      hasSymbol: true,
+    },
+    message: 'Kata sandi memenuhi kebijakan keamanan.',
+  };
+}
+
+/**
+ * Menghasilkan kata sandi acak yang kuat (huruf besar/kecil, angka, dan simbol).
+ */
+export function generateStrongPassword(length = 10): string {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnopqrstuvwxyz';
+  const digits = '23456789';
+  const symbols = '!@#$%&*?';
+  const all = upper + lower + digits + symbols;
+  const targetLen = Math.max(PASSWORD_MIN_LENGTH + 2, Math.min(24, length));
+
+  const getRandIndex = (max: number): number => {
+    if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
+      const arr = new Uint32Array(1);
+      window.crypto.getRandomValues(arr);
+      return arr[0] % max;
+    }
+    return Math.floor(Math.random() * max);
+  };
+
+  const chars: string[] = [
+    upper[getRandIndex(upper.length)],
+    lower[getRandIndex(lower.length)],
+    digits[getRandIndex(digits.length)],
+    symbols[getRandIndex(symbols.length)],
+  ];
+  while (chars.length < targetLen) {
+    chars.push(all[getRandIndex(all.length)]);
+  }
+  // Fisher-Yates shuffle
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = getRandIndex(i + 1);
+    const tmp = chars[i];
+    chars[i] = chars[j];
+    chars[j] = tmp;
+  }
+  return chars.join('');
+}
 
 export function isOfficialAdminEmail(email?: string | null): boolean {
   if (!email || typeof email !== 'string') return false;
@@ -257,7 +396,7 @@ export function recordFailedPinAttempt(scopeKey: string): {
       attempts: nextAttempts,
       remainingAttempts: 0,
       message:
-        'Salah memasukkan PIN 5 kali berturut-turut. Demi keamanan, akses login diblokir sementara selama 5 menit.',
+        'Salah memasukkan kata sandi 5 kali berturut-turut. Demi keamanan, akses login diblokir sementara selama 5 menit.',
     };
   }
 
@@ -267,7 +406,7 @@ export function recordFailedPinAttempt(scopeKey: string): {
     remainingSeconds: 0,
     attempts: nextAttempts,
     remainingAttempts,
-    message: `PIN atau kredensial tidak sesuai. Sisa percobaan: ${remainingAttempts} kali sebelum diblokir 5 menit.`,
+    message: `Kata sandi atau kredensial tidak sesuai. Sisa percobaan: ${remainingAttempts} kali sebelum diblokir 5 menit.`,
   };
 }
 
@@ -280,8 +419,7 @@ export function resetPinRateLimit(scopeKey: string): void {
 }
 
 /**
- * Generates a salted SHA-256 hex digest using the browser Web Crypto API so
- * plaintext PINs/passwords are never persisted in localStorage or React state.
+ * Generates a salted SHA-256 hex digest using the browser Web Crypto API (legacy compatibility).
  */
 export async function hashSecretSha256(scope: string, secret: string): Promise<string> {
   const normalized = `${HASH_SALT_PREFIX}${scope.trim().toLowerCase()}::${secret.trim()}`;
@@ -301,6 +439,121 @@ export async function hashSecretSha256(scope: string, secret: string): Promise<s
   h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
   h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
   return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
+}
+
+const PBKDF2_ITERATIONS = 100000;
+
+function timingSafeEqualHex(a: string, b: string): boolean {
+  if (!a || !b || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+/**
+ * Generates a salted PBKDF2-HMAC-SHA256 hash (`pbkdf2_sha256$<iterations>$<saltHex>$<hashHex>`)
+ * using browser Web Crypto API before storing any password into Supabase.
+ */
+export async function hashPasswordPbkdf2(scope: string, secret: string): Promise<string> {
+  const cleanScope = scope.trim().toLowerCase();
+  const cleanSecret = secret.trim();
+  const material = `${HASH_SALT_PREFIX}${cleanScope}::${cleanSecret}`;
+
+  if (typeof window !== 'undefined' && window.crypto?.subtle && window.crypto?.getRandomValues) {
+    const saltBytes = new Uint8Array(16);
+    window.crypto.getRandomValues(saltBytes);
+    const saltHex = Array.from(saltBytes, (b) => b.toString(16).padStart(2, '0')).join('');
+
+    const keyMaterial = await window.crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(material),
+      { name: 'PBKDF2' },
+      false,
+      ['deriveBits']
+    );
+    const derivedBits = await window.crypto.subtle.deriveBits(
+      {
+        name: 'PBKDF2',
+        salt: saltBytes,
+        iterations: PBKDF2_ITERATIONS,
+        hash: 'SHA-256',
+      },
+      keyMaterial,
+      256
+    );
+    const hashHex = Array.from(new Uint8Array(derivedBits), (b) =>
+      b.toString(16).padStart(2, '0')
+    ).join('');
+    return `pbkdf2_sha256$${PBKDF2_ITERATIONS}$${saltHex}$${hashHex}`;
+  }
+
+  const fallbackSha = await hashSecretSha256(cleanScope, cleanSecret);
+  return `sha256:${fallbackSha}`;
+}
+
+/**
+ * Verifies a plaintext secret against a stored PBKDF2-SHA256 or legacy SHA-256 hash.
+ */
+export async function verifyPasswordHash(
+  scope: string,
+  secret: string,
+  storedHash?: string | null
+): Promise<boolean> {
+  if (!storedHash || typeof storedHash !== 'string') return false;
+  const trimmedStored = storedHash.trim();
+  if (!trimmedStored) return false;
+
+  const cleanScope = scope.trim().toLowerCase();
+  const cleanSecret = secret.trim();
+
+  if (trimmedStored.startsWith('pbkdf2_sha256$')) {
+    const parts = trimmedStored.split('$');
+    if (parts.length !== 4) return false;
+    const iterations = parseInt(parts[1], 10);
+    const saltHex = parts[2];
+    const expectedHex = parts[3];
+    if (!Number.isFinite(iterations) || iterations < 1000 || !saltHex || !expectedHex) {
+      return false;
+    }
+    if (typeof window !== 'undefined' && window.crypto?.subtle) {
+      const saltBytes = new Uint8Array(saltHex.length / 2);
+      for (let i = 0; i < saltHex.length; i += 2) {
+        saltBytes[i / 2] = parseInt(saltHex.slice(i, i + 2), 16);
+      }
+      const material = `${HASH_SALT_PREFIX}${cleanScope}::${cleanSecret}`;
+      const keyMaterial = await window.crypto.subtle.importKey(
+        'raw',
+        new TextEncoder().encode(material),
+        { name: 'PBKDF2' },
+        false,
+        ['deriveBits']
+      );
+      const derivedBits = await window.crypto.subtle.deriveBits(
+        {
+          name: 'PBKDF2',
+          salt: saltBytes,
+          iterations,
+          hash: 'SHA-256',
+        },
+        keyMaterial,
+        256
+      );
+      const candidateHex = Array.from(new Uint8Array(derivedBits), (b) =>
+        b.toString(16).padStart(2, '0')
+      ).join('');
+      return timingSafeEqualHex(candidateHex, expectedHex);
+    }
+    return false;
+  }
+
+  // Legacy SHA-256 verification support for previously saved hashes
+  const candidateSha = await hashSecretSha256(cleanScope, cleanSecret);
+  const normalizedStored = trimmedStored.startsWith('sha256:')
+    ? trimmedStored.slice('sha256:'.length)
+    : trimmedStored;
+  return timingSafeEqualHex(candidateSha, normalizedStored);
 }
 
 function generateClientSessionToken(): string {
@@ -372,17 +625,31 @@ export function hydrateCloudAdminPinCache(
   }
 }
 
+export function hasConfiguredAdminPasswordForEmail(email?: string | null): boolean {
+  if (!email) return false;
+  const norm = email.trim().toLowerCase();
+  if (cloudAdminPinHashCache[norm]) return true;
+  try {
+    const raw = localStorage.getItem(ADMIN_CREDENTIAL_HASH_STORAGE_KEY);
+    if (!raw) return false;
+    const map = JSON.parse(raw) as Record<string, string>;
+    return Boolean(map[norm]);
+  } catch {
+    return false;
+  }
+}
+
 async function persistAdminPinHashToSupabaseTables(
-  hashMap: Record<string, string>,
-  obfuscatedPin?: string
+  hashMap: Record<string, string>
 ): Promise<boolean> {
   if (!isSupabaseConfigured()) return false;
   let savedAny = false;
   const nowIso = new Date().toISOString();
+  // Hanya simpan hash kriptografi satu arah (PBKDF2-SHA256) tanpa plaintext / obfuscation
   const settingPayload = {
     adminPinConfigured: true,
     adminPinHashMap: hashMap,
-    adminPinObfuscated: obfuscatedPin,
+    adminPinObfuscated: null,
     updatedAt: nowIso,
   };
 
@@ -421,15 +688,18 @@ async function persistAdminPinHashToSupabaseTables(
         ? existingJson.securitySettings
         : {};
 
+    const updatedSec: Record<string, any> = {
+      ...existingSec,
+      adminPinConfigured: true,
+      adminPinHashMap: hashMap,
+      adminPinUpdatedAt: nowIso,
+    };
+    delete updatedSec.adminPinObfuscated;
+    delete updatedSec.adminPin;
+
     const updatedJson = {
       ...existingJson,
-      securitySettings: {
-        ...existingSec,
-        adminPinConfigured: true,
-        adminPinHashMap: hashMap,
-        adminPinObfuscated: obfuscatedPin || existingSec.adminPinObfuscated,
-        adminPinUpdatedAt: nowIso,
-      },
+      securitySettings: updatedSec,
     };
 
     const { error: compErr } = await supabase.from('company_settings').upsert(
@@ -448,7 +718,7 @@ async function persistAdminPinHashToSupabaseTables(
     // ignore
   }
 
-  // 3. Mirror into employees allowances metadata as fallback if settings tables are not yet created
+  // 3. Mirror ONLY hash map into employees allowances metadata as fallback
   try {
     const { data: empRows } = await supabase
       .from('employees')
@@ -458,14 +728,14 @@ async function persistAdminPinHashToSupabaseTables(
 
     if (Array.isArray(empRows) && empRows.length > 0 && empRows[0]?.id) {
       const firstEmp = empRows[0];
-      const nextAllowances = {
+      const nextAllowances: Record<string, any> = {
         ...(firstEmp.allowances && typeof firstEmp.allowances === 'object'
           ? firstEmp.allowances
           : {}),
         _systemAdminPinHashMap: hashMap,
-        _systemAdminPinObfuscated: obfuscatedPin,
         _systemAdminPinUpdatedAt: nowIso,
       };
+      delete nextAllowances._systemAdminPinObfuscated;
       const { error: empErr } = await supabase
         .from('employees')
         .update({ allowances: nextAllowances })
@@ -617,7 +887,7 @@ export async function syncAdminPinStatusFromSupabase(
       if (localMap && typeof localMap === 'object' && Object.keys(localMap).length > 0) {
         hydrateCloudAdminPinCache(localMap);
         if (isSupabaseConfigured()) {
-          void persistAdminPinHashToSupabaseTables(localMap, cloudAdminPinObfuscatedCache);
+          void persistAdminPinHashToSupabaseTables(localMap);
         }
         return {
           isConfigured: Boolean(localMap[normalizedEmail] || localMap['*'] || Object.keys(localMap).length > 0),
@@ -661,19 +931,23 @@ export function isCloudAdminPinChecked(): boolean {
 }
 
 /**
- * Sets or updates the admin PIN/password in Supabase (`app_settings`, `site_settings`, `company_settings`, RPC, & `employees` metadata)
- * and stores a salted SHA-256 digest locally.
+ * Sets or updates the admin password in Supabase (`app_settings`, `site_settings`, `company_settings`, RPC, & `employees` metadata)
+ * using PBKDF2-HMAC-SHA256 salted hashing (no plaintext or reversible obfuscation saved to database).
  */
 export async function updateAdminPinSecure(
   email: string,
   role: string,
-  newSecret: string
+  newSecret: string,
+  options?: { isMasterUpdate?: boolean }
 ): Promise<{ success: boolean; message?: string }> {
   const trimmed = newSecret.trim();
-  if (trimmed.length < 4 || trimmed.length > 64) {
+  const policyCheck = validatePasswordPolicy(trimmed);
+  if (!policyCheck.isValid) {
     return {
       success: false,
-      message: 'PIN / Kata Sandi Admin harus terdiri dari 4 hingga 64 karakter.',
+      message:
+        policyCheck.errorMessage ||
+        'Kata sandi Admin minimal 6 karakter dan wajib mengandung huruf, angka, serta simbol.',
     };
   }
 
@@ -696,19 +970,24 @@ export async function updateAdminPinSecure(
     // ignore
   }
 
-  map[normalizedEmail] = await hashSecretSha256(normalizedEmail, trimmed);
-  map['*'] = await hashSecretSha256('*', trimmed);
-  for (const officialEmail of OFFICIAL_ADMIN_EMAILS) {
-    if (!map[officialEmail]) {
-      map[officialEmail] = await hashSecretSha256(officialEmail, trimmed);
+  const isFirstSetup = Object.keys(map).length === 0;
+  const shouldUpdateMaster = Boolean(options?.isMasterUpdate || isFirstSetup);
+
+  map[normalizedEmail] = await hashPasswordPbkdf2(normalizedEmail, trimmed);
+  if (shouldUpdateMaster) {
+    map['*'] = await hashPasswordPbkdf2('*', trimmed);
+    for (const officialEmail of OFFICIAL_ADMIN_EMAILS) {
+      if (!map[officialEmail]) {
+        map[officialEmail] = await hashPasswordPbkdf2(officialEmail, trimmed);
+      }
     }
   }
 
-  const obfPin = obfuscateSensitiveField(trimmed);
-  hydrateCloudAdminPinCache(map, obfPin);
+  cloudAdminPinObfuscatedCache = undefined;
+  hydrateCloudAdminPinCache(map, undefined);
 
   if (isSupabaseConfigured()) {
-    await persistAdminPinHashToSupabaseTables(map, obfPin);
+    await persistAdminPinHashToSupabaseTables(map);
     try {
       await supabase.rpc('set_admin_credential', {
         p_email: normalizedEmail,
@@ -722,31 +1001,39 @@ export async function updateAdminPinSecure(
 
   return {
     success: true,
-    message: 'PIN Admin berhasil disimpan secara terpusat di database Supabase.',
+    message: 'Kata sandi Admin berhasil di-hash (PBKDF2-SHA256) & disimpan ke database Supabase.',
   };
 }
 
 /**
- * Updates an employee's PIN in the `employees` table in Supabase (`allowances._accessPinHash`, `_accessPinUniversalHash`, `_accessPinObfuscated`, and `access_pin_hash`).
+ * Updates an employee's password in the `employees` table in Supabase (`allowances._accessPinHash`,
+ * `_accessPinUniversalHash`, and `access_pin_hash`) using PBKDF2-HMAC-SHA256 salted hashing.
  */
 export async function updateEmployeePinSecure(
   employeeId: string,
-  newPin: string
-): Promise<{ success: boolean; message?: string }> {
-  const trimmed = newPin.trim();
-  if (trimmed.length < 4 || trimmed.length > 32) {
-    return { success: false, message: 'PIN Karyawan harus 4 hingga 32 digit/karakter.' };
+  newPassword: string
+): Promise<{ success: boolean; message?: string; scopedHash?: string; universalHash?: string }> {
+  const trimmed = newPassword.trim();
+  const policyCheck = validatePasswordPolicy(trimmed);
+  if (!policyCheck.isValid) {
+    return {
+      success: false,
+      message:
+        policyCheck.errorMessage ||
+        'Kata sandi Karyawan minimal 6 karakter dan wajib mengandung huruf, angka, serta simbol.',
+    };
   }
 
   const cleanEmpId = employeeId.trim();
-  const digestHex = await hashSecretSha256(cleanEmpId, trimmed);
-  const universalDigestHex = await hashSecretSha256('emp_pin_v2', trimmed);
-  const obfuscatedPin = obfuscateSensitiveField(trimmed);
+  const [scopedHash, universalHash] = await Promise.all([
+    hashPasswordPbkdf2(cleanEmpId, trimmed),
+    hashPasswordPbkdf2('emp_pin_v2', trimmed),
+  ]);
 
   try {
     const raw = localStorage.getItem(EMPLOYEE_PIN_HASH_MAP_STORAGE_KEY);
     const map: Record<string, string> = raw ? JSON.parse(raw) : {};
-    map[cleanEmpId.toLowerCase()] = digestHex;
+    map[cleanEmpId.toLowerCase()] = scopedHash;
     localStorage.setItem(EMPLOYEE_PIN_HASH_MAP_STORAGE_KEY, JSON.stringify(map));
   } catch {
     // ignore
@@ -754,7 +1041,7 @@ export async function updateEmployeePinSecure(
 
   if (isSupabaseConfigured()) {
     try {
-      // 1. Read existing allowances from employees table in Supabase and merge PIN hashes
+      // 1. Read existing allowances from employees table in Supabase and merge hashed password only
       const { data: empRow } = await supabase
         .from('employees')
         .select('id, nik, allowances')
@@ -763,13 +1050,14 @@ export async function updateEmployeePinSecure(
 
       const existingAllowances =
         empRow?.allowances && typeof empRow.allowances === 'object' ? empRow.allowances : {};
-      const updatedAllowances = {
+      const updatedAllowances: Record<string, any> = {
         ...existingAllowances,
         _hasConfiguredPin: true,
-        _accessPinHash: `sha256:${digestHex}`,
-        _accessPinUniversalHash: `sha256:${universalDigestHex}`,
-        _accessPinObfuscated: obfuscatedPin,
+        _accessPinHash: scopedHash,
+        _accessPinUniversalHash: universalHash,
       };
+      delete updatedAllowances._accessPinObfuscated;
+      delete updatedAllowances._accessPin;
 
       await supabase
         .from('employees')
@@ -786,7 +1074,7 @@ export async function updateEmployeePinSecure(
       await supabase
         .from('employees')
         .update({
-          access_pin_hash: `sha256:${digestHex}`,
+          access_pin_hash: scopedHash,
           access_pin: null,
         })
         .eq('id', cleanEmpId);
@@ -806,7 +1094,9 @@ export async function updateEmployeePinSecure(
 
   return {
     success: true,
-    message: 'PIN Karyawan berhasil disimpan ke tabel employees di Supabase.',
+    scopedHash,
+    universalHash,
+    message: 'Kata sandi Karyawan berhasil di-hash & disimpan ke tabel employees di Supabase.',
   };
 }
 
@@ -877,31 +1167,34 @@ export async function verifyAdminLoginSecure(
       isLockedOut: true,
       remainingSeconds: rateCheck.remainingSeconds,
       remainingAttempts: 0,
-      message: `Akses login Admin dikunci sementara karena 5x salah PIN. Silakan coba lagi dalam ${
+      message: `Akses login Admin dikunci sementara karena 5x salah kata sandi. Silakan coba lagi dalam ${
         mins > 0 ? `${mins} menit ${secs} detik` : `${secs} detik`
       }.`,
     };
   }
 
   if (!trimmedSecret) {
-    return { authenticated: false, message: 'Masukkan PIN atau kata sandi terlebih dahulu.' };
+    return { authenticated: false, message: 'Masukkan kata sandi Anda terlebih dahulu.' };
   }
 
   const map = cloudPinStatus.hashMap;
   const expectedEmailHash = map[normalizedEmail];
   const expectedGlobalHash = map['*'];
 
-  const candidateEmailHash = await hashSecretSha256(normalizedEmail, trimmedSecret);
-  const candidateGlobalHash = await hashSecretSha256('*', trimmedSecret);
-  const deobfCloudPin = cloudPinStatus.adminPinObfuscated
-    ? deobfuscateSensitiveField(cloudPinStatus.adminPinObfuscated)
-    : undefined;
+  const matchedEmailHash = expectedEmailHash
+    ? await verifyPasswordHash(normalizedEmail, trimmedSecret, expectedEmailHash)
+    : false;
+  // Jika email admin memiliki kata sandi khusus sendiri, jangan izinkan fallback global; gunakan global hanya jika belum ada hash khusus email
+  const matchedGlobalHash =
+    !expectedEmailHash && expectedGlobalHash
+      ? await verifyPasswordHash('*', trimmedSecret, expectedGlobalHash)
+      : false;
+  const deobfCloudPin =
+    !expectedEmailHash && cloudPinStatus.adminPinObfuscated
+      ? deobfuscateSensitiveField(cloudPinStatus.adminPinObfuscated)
+      : undefined;
 
-  if (
-    (expectedEmailHash && candidateEmailHash === expectedEmailHash) ||
-    (expectedGlobalHash && candidateGlobalHash === expectedGlobalHash) ||
-    (deobfCloudPin && deobfCloudPin === trimmedSecret)
-  ) {
+  if (matchedEmailHash || matchedGlobalHash || (deobfCloudPin && deobfCloudPin === trimmedSecret)) {
     resetPinRateLimit(rateScope);
     const token = generateClientSessionToken();
     markAdminSessionVerified(normalizedEmail, token);
@@ -928,7 +1221,7 @@ export async function verifyAdminLoginSecure(
           return {
             authenticated: true,
             email: authData.user?.email || normalizedEmail,
-            role: fallbackRole,
+            role: resolvedRole,
             sessionToken: token,
           };
         }
@@ -947,7 +1240,7 @@ export async function verifyAdminLoginSecure(
         const result = rpcData as {
           authenticated?: boolean;
           email?: string;
-          role?: 'Super Admin' | 'HR Admin' | 'Finance';
+          role?: string;
           sessionToken?: string;
           message?: string;
           isLockedOut?: boolean;
@@ -958,18 +1251,15 @@ export async function verifyAdminLoginSecure(
           resetPinRateLimit(rateScope);
           const token = result.sessionToken || generateClientSessionToken();
           markAdminSessionVerified(result.email || normalizedEmail, token);
-          await persistAdminPinHashToSupabaseTables(
-            {
-              ...map,
-              [normalizedEmail]: candidateEmailHash,
-              '*': candidateGlobalHash,
-            },
-            obfuscateSensitiveField(trimmedSecret)
-          );
+          const upgradedHash = await hashPasswordPbkdf2(normalizedEmail, trimmedSecret);
+          await persistAdminPinHashToSupabaseTables({
+            ...map,
+            [normalizedEmail]: upgradedHash,
+          });
           return {
             authenticated: true,
             email: result.email || normalizedEmail,
-            role: result.role || fallbackRole,
+            role: dynamicAdminRoleByEmail.get(normalizedEmail) || result.role || resolvedRole,
             sessionToken: token,
           };
         }
@@ -994,7 +1284,7 @@ export async function verifyAdminLoginSecure(
     authenticated: false,
     requiresInitialSetup: true,
     message:
-      'Kredensial Admin belum dikonfigurasi di database. Silakan buat PIN/Kata Sandi Admin baru terlebih dahulu.',
+      'Kredensial Admin belum dikonfigurasi di database. Silakan buat Kata Sandi Admin baru terlebih dahulu (huruf, angka, simbol, min. 6 karakter).',
   };
 }
 
@@ -1011,7 +1301,7 @@ export async function verifyEmployeeLoginSecure(
   if (!cleanId || !cleanSecret) {
     return {
       authenticated: false,
-      message: 'Masukkan ID Karyawan / NIK / Email beserta PIN Akses Anda.',
+      message: 'Masukkan ID Karyawan / NIK / Email beserta Kata Sandi Anda.',
     };
   }
 
@@ -1025,7 +1315,7 @@ export async function verifyEmployeeLoginSecure(
       isLockedOut: true,
       remainingSeconds: rateCheck.remainingSeconds,
       remainingAttempts: 0,
-      message: `Terlalu banyak percobaan PIN salah (5x). Form login diblokir sementara selama ${
+      message: `Terlalu banyak percobaan kata sandi salah (5x). Form login diblokir sementara selama ${
         mins > 0 ? `${mins} menit ${secs} detik` : `${secs} detik`
       }.`,
     };
@@ -1068,9 +1358,6 @@ export async function verifyEmployeeLoginSecure(
               ? matchedEmp.allowances
               : {};
 
-          const candidateIdHash = await hashSecretSha256(empId, cleanSecret);
-          const candidateUniversalHash = await hashSecretSha256('emp_pin_v2', cleanSecret);
-
           const dbPinHash = String(matchedEmp.access_pin_hash || '').trim();
           const allowIdHash = String(empAllowances._accessPinHash || '').trim();
           const allowUniHash = String(empAllowances._accessPinUniversalHash || '').trim();
@@ -1087,42 +1374,50 @@ export async function verifyEmployeeLoginSecure(
 
           const expectedLocalHash = await getLocalEmployeePinHash(empId);
 
-          // Check if employee has any configured PIN in Supabase
           const hasAnyCloudPin = Boolean(
             dbPinHash || allowIdHash || allowUniHash || allowObfPin || dbPlainPin
           );
 
-          // Default NIK-based fallback PIN if the employee has never configured a custom PIN in Supabase
-          const nikDigits = String(matchedEmp.nik || '').replace(/\D/g, '');
-          const defaultNikPin = nikDigits.length >= 3 ? `1${nikDigits.slice(-3)}` : '1234';
+          const [
+            matchDbId,
+            matchDbUni,
+            matchAllowId,
+            matchAllowUni,
+            matchLocal,
+          ] = await Promise.all([
+            verifyPasswordHash(empId, cleanSecret, dbPinHash),
+            verifyPasswordHash('emp_pin_v2', cleanSecret, dbPinHash),
+            verifyPasswordHash(empId, cleanSecret, allowIdHash),
+            verifyPasswordHash('emp_pin_v2', cleanSecret, allowUniHash),
+            verifyPasswordHash(empId, cleanSecret, expectedLocalHash),
+          ]);
+
+          // Also support legacy `emp::${empId}` / `emp::universal` scopes from PinManagementPanel
+          const [matchLegacyId, matchLegacyUni] = await Promise.all([
+            allowIdHash ? verifyPasswordHash(`emp::${empId}`, cleanSecret, allowIdHash) : Promise.resolve(false),
+            allowUniHash ? verifyPasswordHash('emp::universal', cleanSecret, allowUniHash) : Promise.resolve(false),
+          ]);
 
           const isDirectMatch =
-            Boolean(
-              dbPinHash &&
-                (dbPinHash === `sha256:${candidateIdHash}` ||
-                  dbPinHash === candidateIdHash ||
-                  dbPinHash === `sha256:${candidateUniversalHash}`)
-            ) ||
-            Boolean(
-              allowIdHash &&
-                (allowIdHash === `sha256:${candidateIdHash}` || allowIdHash === candidateIdHash)
-            ) ||
-            Boolean(
-              allowUniHash &&
-                (allowUniHash === `sha256:${candidateUniversalHash}` ||
-                  allowUniHash === candidateUniversalHash)
-            ) ||
+            matchDbId ||
+            matchDbUni ||
+            matchAllowId ||
+            matchAllowUni ||
+            matchLegacyId ||
+            matchLegacyUni ||
+            matchLocal ||
             Boolean(allowObfPin && allowObfPin === cleanSecret) ||
-            Boolean(dbPlainPin && dbPlainPin === cleanSecret) ||
-            Boolean(expectedLocalHash && candidateIdHash === expectedLocalHash) ||
-            Boolean(!hasAnyCloudPin && (cleanSecret === defaultNikPin || cleanSecret === '1234'));
+            Boolean(dbPlainPin && dbPlainPin === cleanSecret);
 
           if (isDirectMatch) {
             resetPinRateLimit(rateScope);
             const token = generateClientSessionToken();
             markEmployeeSessionLocked(empId, token);
-            // Ensure PIN hash is persisted back to Supabase if matched via default or local hash
-            if (!allowIdHash || !allowUniHash) {
+            // Upgrade legacy/plaintext to PBKDF2-SHA256 hash if it meets password policy
+            if (
+              (!allowIdHash || !allowIdHash.startsWith('pbkdf2_sha256$')) &&
+              validatePasswordPolicy(cleanSecret).isValid
+            ) {
               void updateEmployeePinSecure(empId, cleanSecret);
             }
             return {
@@ -1131,6 +1426,14 @@ export async function verifyEmployeeLoginSecure(
               employeeName: matchedEmp.full_name || cleanId,
               department: matchedEmp.department || '',
               sessionToken: token,
+            };
+          }
+
+          if (!hasAnyCloudPin) {
+            return {
+              authenticated: false,
+              message:
+                'Kata sandi akun karyawan belum diatur. Silakan hubungi Admin HR untuk membuat kata sandi baru di menu Setting Kata Sandi & Sistem.',
             };
           }
         }
@@ -1193,29 +1496,34 @@ export async function verifyEmployeeLoginSecure(
             String(e?.email || '').toLowerCase() === q
         );
         if (found?.id) {
-          const expectedHash = await getLocalEmployeePinHash(String(found.id));
-          const candidateHash = await hashSecretSha256(String(found.id), cleanSecret);
-          const candidateUniHash = await hashSecretSha256('emp_pin_v2', cleanSecret);
+          const empIdStr = String(found.id);
+          const expectedHash = await getLocalEmployeePinHash(empIdStr);
+          const [matchLocal, matchHash, matchUniHash, matchLegacyId, matchLegacyUni] =
+            await Promise.all([
+              verifyPasswordHash(empIdStr, cleanSecret, expectedHash),
+              verifyPasswordHash(empIdStr, cleanSecret, found.accessPinHash),
+              verifyPasswordHash('emp_pin_v2', cleanSecret, found.accessPinUniversalHash),
+              verifyPasswordHash(`emp::${empIdStr}`, cleanSecret, found.accessPinHash),
+              verifyPasswordHash('emp::universal', cleanSecret, found.accessPinUniversalHash),
+            ]);
           const foundObf =
             typeof found.accessPinObfuscated === 'string'
               ? deobfuscateSensitiveField(found.accessPinObfuscated)
               : undefined;
           if (
-            (expectedHash && candidateHash === expectedHash) ||
-            (found.accessPinHash &&
-              (found.accessPinHash === `sha256:${candidateHash}` ||
-                found.accessPinHash === candidateHash)) ||
-            (found.accessPinUniversalHash &&
-              (found.accessPinUniversalHash === `sha256:${candidateUniHash}` ||
-                found.accessPinUniversalHash === candidateUniHash)) ||
+            matchLocal ||
+            matchHash ||
+            matchUniHash ||
+            matchLegacyId ||
+            matchLegacyUni ||
             (foundObf && foundObf === cleanSecret)
           ) {
             resetPinRateLimit(rateScope);
             const token = generateClientSessionToken();
-            markEmployeeSessionLocked(String(found.id), token);
+            markEmployeeSessionLocked(empIdStr, token);
             return {
               authenticated: true,
-              employeeId: String(found.id),
+              employeeId: empIdStr,
               employeeName: String(found.fullName || cleanId),
               department: String(found.department || ''),
               sessionToken: token,

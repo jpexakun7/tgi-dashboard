@@ -1,8 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
-  ShieldCheck,
   Lock,
-  Delete,
   AlertCircle,
   Eye,
   EyeOff,
@@ -14,7 +12,7 @@ import {
   CheckCircle2,
   Clock,
   Loader2,
-  Keyboard,
+  Check,
 } from 'lucide-react';
 import { CompanyConfig, Employee } from '../types';
 import {
@@ -25,6 +23,10 @@ import {
   checkPinRateLimit,
   isOfficialAdminEmail,
   registerAllowedAdminEmails,
+  getMappedAdminRoleByEmail,
+  validatePasswordPolicy,
+  PASSWORD_MIN_LENGTH,
+  PASSWORD_MAX_LENGTH,
   sanitizeSafeText,
 } from '../services/authSecurityService';
 
@@ -74,15 +76,14 @@ export const WebPinGatekeeper: React.FC<WebPinGatekeeperProps> = ({
   const [loginRole, setLoginRole] = useState<'employee' | 'admin'>('employee');
   const [employeeIdentifier, setEmployeeIdentifier] = useState<string>('');
   const [adminEmail, setAdminEmail] = useState<string>('');
-  const [pinInput, setPinInput] = useState('');
-  const [showPin, setShowPin] = useState(false);
-  const [showScreenKeypad, setShowScreenKeypad] = useState(false);
+  const [passwordInput, setPasswordInput] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [isVerifying, setIsVerifying] = useState(false);
-  const [isCheckingPinStatus, setIsCheckingPinStatus] = useState(true);
+  const [isCheckingAuthStatus, setIsCheckingAuthStatus] = useState(true);
   const [isInitialAdminSetup, setIsInitialAdminSetup] = useState(false);
-  const [confirmNewPin, setConfirmNewPin] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [lockoutSeconds, setLockoutSeconds] = useState<number>(0);
 
   const inputRef = useRef<HTMLInputElement>(null);
@@ -135,8 +136,8 @@ export const WebPinGatekeeper: React.FC<WebPinGatekeeperProps> = ({
 
   useEffect(() => {
     let isMounted = true;
-    const checkCloudPin = async () => {
-      setIsCheckingPinStatus(true);
+    const checkCloudAuthStatus = async () => {
+      setIsCheckingAuthStatus(true);
       try {
         const res = await syncAdminPinStatusFromSupabase(adminEmail.trim() || undefined);
         if (!isMounted) return;
@@ -150,37 +151,18 @@ export const WebPinGatekeeper: React.FC<WebPinGatekeeperProps> = ({
         setIsInitialAdminSetup(false);
       } finally {
         if (isMounted) {
-          setIsCheckingPinStatus(false);
+          setIsCheckingAuthStatus(false);
         }
       }
     };
-    void checkCloudPin();
+    void checkCloudAuthStatus();
     return () => {
       isMounted = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loginRole]);
 
-  const handleDigitClick = (digit: string) => {
-    if (lockoutSeconds > 0) return;
-    if (pinInput.length < 16) {
-      setPinInput((prev) => prev + digit);
-      setErrorMsg(null);
-    }
-  };
-
-  const handleBackspace = () => {
-    if (lockoutSeconds > 0) return;
-    setPinInput((prev) => prev.slice(0, -1));
-    setErrorMsg(null);
-  };
-
-  const handleClear = () => {
-    if (lockoutSeconds > 0) return;
-    setPinInput('');
-    setConfirmNewPin('');
-    setErrorMsg(null);
-  };
+  const policyCheck = validatePasswordPolicy(passwordInput.trim());
 
   const handleInitialSetupSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -198,38 +180,43 @@ export const WebPinGatekeeper: React.FC<WebPinGatekeeperProps> = ({
       return;
     }
 
-    const trimmed = pinInput.trim();
-    if (trimmed.length < 4) {
-      setErrorMsg('PIN / Kata Sandi baru minimal 4 karakter.');
+    const trimmed = passwordInput.trim();
+    const policy = validatePasswordPolicy(trimmed);
+    if (!policy.valid) {
+      setErrorMsg(policy.message);
       return;
     }
-    if (trimmed !== confirmNewPin.trim()) {
-      setErrorMsg('Konfirmasi PIN / Kata Sandi tidak cocok.');
+    if (trimmed !== confirmNewPassword.trim()) {
+      setErrorMsg('Konfirmasi Kata Sandi tidak cocok.');
       return;
     }
 
+    const mappedRole = getMappedAdminRoleByEmail(cleanEmail) || 'Super Admin';
     setIsVerifying(true);
     setErrorMsg(null);
     try {
-      const setupRes = await updateAdminPinSecure(cleanEmail, 'Super Admin', trimmed);
+      const setupRes = await updateAdminPinSecure(cleanEmail, mappedRole, trimmed, {
+        isMasterUpdate: true,
+      });
       if (!setupRes.success) {
-        setErrorMsg(setupRes.message || 'Gagal menyimpan kredensial Admin.');
+        setErrorMsg(setupRes.message || 'Gagal menyimpan Kata Sandi Admin.');
         setIsVerifying(false);
         return;
       }
-      setSuccessMsg('Kredensial Admin berhasil dienkripsi & disimpan. Mengautentikasi sesi...');
-      const verifyRes = await verifyAdminLoginSecure(cleanEmail, trimmed, 'Super Admin');
+      setSuccessMsg('Kata Sandi Admin berhasil di-hash & disimpan ke Supabase. Mengautentikasi sesi...');
+      const verifyRes = await verifyAdminLoginSecure(cleanEmail, trimmed, mappedRole);
       if (verifyRes.authenticated) {
         emitUnlock({
           mode: 'admin',
           unlockAdmin: true,
           adminEmail: verifyRes.email || cleanEmail,
           sessionToken: verifyRes.sessionToken,
+          adminRole: verifyRes.role || mappedRole,
         });
       } else {
         setIsInitialAdminSetup(false);
-        setPinInput('');
-        setConfirmNewPin('');
+        setPasswordInput('');
+        setConfirmNewPassword('');
       }
     } finally {
       setIsVerifying(false);
@@ -259,9 +246,9 @@ export const WebPinGatekeeper: React.FC<WebPinGatekeeperProps> = ({
       }
     }
 
-    const trimmed = pinInput.trim();
+    const trimmed = passwordInput.trim();
     if (!trimmed) {
-      setErrorMsg('Silakan masukkan PIN atau Kata Sandi Anda terlebih dahulu.');
+      setErrorMsg('Silakan masukkan Kata Sandi Anda terlebih dahulu.');
       return;
     }
 
@@ -271,14 +258,15 @@ export const WebPinGatekeeper: React.FC<WebPinGatekeeperProps> = ({
     try {
       if (loginRole === 'admin') {
         const cleanEmail = adminEmail.trim().toLowerCase();
-        const res = await verifyAdminLoginSecure(cleanEmail, trimmed, 'Super Admin');
+        const mappedRole = getMappedAdminRoleByEmail(cleanEmail) || 'Super Admin';
+        const res = await verifyAdminLoginSecure(cleanEmail, trimmed, mappedRole);
         if (res.authenticated) {
           emitUnlock({
             mode: 'admin',
             unlockAdmin: true,
             adminEmail: res.email || cleanEmail,
             sessionToken: res.sessionToken,
-            adminRole: res.role,
+            adminRole: res.role || mappedRole,
           });
           return;
         }
@@ -290,8 +278,8 @@ export const WebPinGatekeeper: React.FC<WebPinGatekeeperProps> = ({
           setErrorMsg(res.message || null);
           return;
         }
-        setErrorMsg(res.message || 'PIN / Kata Sandi Admin tidak valid.');
-        setPinInput('');
+        setErrorMsg(res.message || 'Kata Sandi Admin tidak valid.');
+        setPasswordInput('');
       } else {
         const sanitizedId = sanitizeSafeText(employeeIdentifier, 100);
         if (!sanitizedId) {
@@ -311,8 +299,8 @@ export const WebPinGatekeeper: React.FC<WebPinGatekeeperProps> = ({
         if (res.isLockedOut && res.remainingSeconds) {
           setLockoutSeconds(res.remainingSeconds);
         }
-        setErrorMsg(res.message || 'NIK / ID Karyawan atau PIN Akses tidak sesuai.');
-        setPinInput('');
+        setErrorMsg(res.message || 'NIK / ID Karyawan atau Kata Sandi Akses tidak sesuai.');
+        setPasswordInput('');
       }
     } finally {
       setIsVerifying(false);
@@ -329,16 +317,14 @@ export const WebPinGatekeeper: React.FC<WebPinGatekeeperProps> = ({
 
   return (
     <div className="min-h-screen lg:h-screen lg:overflow-hidden w-full max-w-full overflow-x-hidden bg-[#121212] flex items-center justify-center p-4 relative">
-      {/* 1. Background Layar Penuh Proporsional + Lapisan Gelap Transparan (Overlay Hitam 50%) */}
+      {/* 1. Background Layar Penuh Proporsional + Lapisan Gelap Transparan */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden z-0 bg-[#141414]">
-        {/* Tekstur gelap layar penuh dari gambar asli */}
         <img
           src={TGI_LOGO_IMAGE_PATH}
           alt=""
           aria-hidden="true"
           className="absolute inset-0 w-full h-full object-cover object-center scale-110 blur-sm opacity-65 select-none"
         />
-        {/* Gambar logo dengan ukuran proporsional (tidak terpotong/gepeng) di tengah layar belakang */}
         <div className="absolute inset-0 flex items-center justify-center p-6">
           <img
             src={TGI_LOGO_IMAGE_PATH}
@@ -346,15 +332,14 @@ export const WebPinGatekeeper: React.FC<WebPinGatekeeperProps> = ({
             className="max-w-full max-h-full w-auto h-auto object-contain opacity-45 select-none"
           />
         </div>
-        {/* Lapisan gelap transparan (overlay hitam 50%) & pendaran cahaya emas lembut */}
         <div className="absolute inset-0 bg-black/50" />
         <div className="absolute -top-28 -left-28 w-80 sm:w-96 h-80 sm:h-96 rounded-full bg-amber-500/10 blur-3xl" />
         <div className="absolute -bottom-28 -right-28 w-80 sm:w-96 h-80 sm:h-96 rounded-full bg-yellow-500/10 blur-3xl" />
       </div>
 
-      {/* 3. Kotak Form Login Compact Glassmorphism (max-w-md w-full p-5 sm:p-6 space-y-3) */}
+      {/* 2. Kotak Form Login Compact Glassmorphism */}
       <div className="relative z-10 max-w-md w-full mx-auto bg-black/60 backdrop-blur-md border border-amber-500/30 rounded-2xl p-5 sm:p-6 space-y-3 shadow-[0_25px_70px_rgba(0,0,0,0.85)] overflow-hidden">
-        {/* Top Header Kompak dengan Monogram Logo Emas TGI (w-14 h-14) */}
+        {/* Top Header Kompak */}
         <div className="pb-3 border-b border-amber-500/20 text-center space-y-1.5">
           <div className="w-14 h-14 rounded-xl bg-[#181818] border border-amber-400/40 flex items-center justify-center mx-auto shadow-[0_6px_24px_rgba(245,158,11,0.2)] overflow-hidden p-1">
             <img
@@ -365,7 +350,7 @@ export const WebPinGatekeeper: React.FC<WebPinGatekeeperProps> = ({
           </div>
           <div>
             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-amber-500/15 text-amber-300 border border-amber-400/30">
-              <Lock className="w-2.5 h-2.5 text-amber-400" /> Gerbang Keamanan Terenkripsi
+              <Lock className="w-2.5 h-2.5 text-amber-400" /> Gerbang Keamanan Kata Sandi
             </span>
           </div>
           <h1 className="text-base sm:text-lg font-extrabold bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-200 bg-clip-text text-transparent tracking-tight break-words">
@@ -384,7 +369,8 @@ export const WebPinGatekeeper: React.FC<WebPinGatekeeperProps> = ({
               setLoginRole('employee');
               setErrorMsg(null);
               setSuccessMsg(null);
-              setPinInput('');
+              setPasswordInput('');
+              setConfirmNewPassword('');
             }}
             className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
               loginRole === 'employee'
@@ -401,7 +387,8 @@ export const WebPinGatekeeper: React.FC<WebPinGatekeeperProps> = ({
               setLoginRole('admin');
               setErrorMsg(null);
               setSuccessMsg(null);
-              setPinInput('');
+              setPasswordInput('');
+              setConfirmNewPassword('');
             }}
             className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
               loginRole === 'admin'
@@ -415,16 +402,16 @@ export const WebPinGatekeeper: React.FC<WebPinGatekeeperProps> = ({
         </div>
 
         {/* Form Body */}
-        {isCheckingPinStatus ? (
+        {isCheckingAuthStatus ? (
           <div className="py-6 flex flex-col items-center justify-center text-center space-y-2.5">
             <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center">
               <Loader2 className="w-5 h-5 text-amber-400 animate-spin" />
             </div>
             <div className="text-xs font-bold text-amber-100">
-              Memeriksa Status PIN Keamanan...
+              Memeriksa Status Kata Sandi Keamanan...
             </div>
             <p className="text-[11px] text-stone-400 max-w-xs leading-relaxed">
-              Menghubungkan ke database Cloud Supabase untuk memverifikasi konfigurasi PIN perangkat.
+              Menghubungkan ke database Cloud Supabase untuk memverifikasi konfigurasi akses.
             </p>
           </div>
         ) : (
@@ -437,7 +424,7 @@ export const WebPinGatekeeper: React.FC<WebPinGatekeeperProps> = ({
                     Akses Diblokir Sementara (Anti Brute-Force)
                   </div>
                   <p className="text-[10px] text-rose-200/90 leading-relaxed">
-                    Terdeteksi 5 kali percobaan PIN salah. Silakan tunggu{' '}
+                    Terdeteksi 5 kali percobaan Kata Sandi salah. Silakan tunggu{' '}
                     <span className="font-mono font-black text-white bg-rose-800/80 px-1.5 py-0.5 rounded">
                       {formatCountdown(lockoutSeconds)}
                     </span>{' '}
@@ -497,78 +484,91 @@ export const WebPinGatekeeper: React.FC<WebPinGatekeeperProps> = ({
               </div>
             )}
 
-            {/* PIN / Password Input */}
+            {/* Kata Sandi Input */}
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="text-[10px] font-bold uppercase tracking-wider text-amber-200/80 flex items-center gap-1">
                   <KeyRound className="w-3 h-3 text-amber-400" />
                   {isInitialAdminSetup && loginRole === 'admin'
-                    ? 'Buat PIN / Kata Sandi Admin Baru'
+                    ? 'Buat Kata Sandi Admin Baru'
                     : loginRole === 'admin'
-                    ? 'PIN / Kata Sandi Admin'
-                    : 'PIN Akses Karyawan'}
+                    ? 'Kata Sandi Admin'
+                    : 'Kata Sandi Karyawan'}
                 </label>
-                <button
-                  type="button"
-                  onClick={() => setShowScreenKeypad((prev) => !prev)}
-                  className="inline-flex items-center gap-1 text-[10px] font-medium text-amber-300/80 hover:text-amber-200 transition-colors cursor-pointer"
-                >
-                  <Keyboard className="w-3 h-3 text-amber-400" />
-                  <span>{showScreenKeypad ? 'Sembunyikan Keypad' : 'Gunakan Keypad Layar'}</span>
-                </button>
+                <span className="text-[10px] text-stone-400">
+                  Min. {PASSWORD_MIN_LENGTH} kar (Huruf, Angka &amp; Simbol)
+                </span>
               </div>
 
               <div className="relative">
                 <input
                   ref={inputRef}
-                  type={showPin ? 'text' : 'password'}
-                  maxLength={32}
+                  type={showPassword ? 'text' : 'password'}
+                  maxLength={PASSWORD_MAX_LENGTH}
                   disabled={lockoutSeconds > 0}
-                  value={pinInput}
+                  value={passwordInput}
                   onChange={(e) => {
-                    setPinInput(e.target.value.slice(0, 32));
+                    setPasswordInput(e.target.value.slice(0, PASSWORD_MAX_LENGTH));
                     setErrorMsg(null);
                   }}
                   placeholder={
                     isInitialAdminSetup && loginRole === 'admin'
-                      ? 'Minimal 4 karakter / digit'
-                      : 'Masukkan PIN / Password'
+                      ? 'Contoh: Tgi@2026! (Min. 6 karakter)'
+                      : 'Masukkan Kata Sandi Anda'
                   }
-                  autoComplete="current-password"
-                  className="w-full pl-3.5 pr-10 py-2.5 bg-black/65 border border-amber-500/30 rounded-xl text-center text-sm sm:text-base font-mono tracking-widest text-amber-100 placeholder:text-xs placeholder:tracking-normal placeholder:font-sans placeholder-stone-500 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/40 disabled:opacity-50"
+                  autoComplete={isInitialAdminSetup ? 'new-password' : 'current-password'}
+                  className="w-full pl-3.5 pr-10 py-2.5 bg-black/65 border border-amber-500/30 rounded-xl text-xs sm:text-sm font-mono text-amber-100 placeholder:text-xs placeholder:font-sans placeholder-stone-500 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/40 disabled:opacity-50"
                 />
                 <button
                   type="button"
-                  onClick={() => setShowPin((prev) => !prev)}
+                  onClick={() => setShowPassword((prev) => !prev)}
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 text-amber-400/80 hover:text-amber-200 p-1 cursor-pointer"
-                  title={showPin ? 'Sembunyikan' : 'Tampilkan'}
+                  title={showPassword ? 'Sembunyikan Kata Sandi' : 'Tampilkan Kata Sandi'}
                 >
-                  {showPin ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                 </button>
               </div>
             </div>
 
-            {/* Confirm PIN when initial setup */}
+            {/* Confirm Password & Live Policy Checklist when initial setup */}
             {isInitialAdminSetup && loginRole === 'admin' && (
-              <div>
-                <label className="block text-[10px] font-bold uppercase tracking-wider text-amber-200/80 mb-1">
-                  Konfirmasi PIN / Kata Sandi Admin Baru
-                </label>
-                <input
-                  type={showPin ? 'text' : 'password'}
-                  maxLength={32}
-                  disabled={lockoutSeconds > 0}
-                  value={confirmNewPin}
-                  onChange={(e) => {
-                    setConfirmNewPin(e.target.value.slice(0, 32));
-                    setErrorMsg(null);
-                  }}
-                  placeholder="Ketik ulang PIN / Kata Sandi"
-                  className="w-full px-3.5 py-2 bg-black/65 border border-amber-500/30 rounded-xl text-center text-xs sm:text-sm font-mono tracking-widest text-amber-100 placeholder:text-xs placeholder:tracking-normal placeholder:font-sans placeholder-stone-500 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/40 disabled:opacity-50"
-                />
-                <p className="text-[10px] text-amber-300/85 mt-1 leading-snug">
-                  PIN/Kata Sandi di-hash SHA-256 &amp; disimpan terpusat ke Cloud Supabase.
-                </p>
+              <div className="space-y-2">
+                <div className="grid grid-cols-2 gap-1.5 p-2 rounded-xl bg-black/45 border border-amber-500/20 text-[10px]">
+                  <span className={`flex items-center gap-1 ${policyCheck.checks.minLength ? 'text-emerald-400' : 'text-stone-400'}`}>
+                    <Check className="w-3 h-3 shrink-0" /> Min. {PASSWORD_MIN_LENGTH} karakter
+                  </span>
+                  <span className={`flex items-center gap-1 ${policyCheck.checks.hasLetter ? 'text-emerald-400' : 'text-stone-400'}`}>
+                    <Check className="w-3 h-3 shrink-0" /> Mengandung Huruf
+                  </span>
+                  <span className={`flex items-center gap-1 ${policyCheck.checks.hasNumber ? 'text-emerald-400' : 'text-stone-400'}`}>
+                    <Check className="w-3 h-3 shrink-0" /> Mengandung Angka
+                  </span>
+                  <span className={`flex items-center gap-1 ${policyCheck.checks.hasSymbol ? 'text-emerald-400' : 'text-stone-400'}`}>
+                    <Check className="w-3 h-3 shrink-0" /> Mengandung Simbol
+                  </span>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-amber-200/80 mb-1">
+                    Konfirmasi Kata Sandi Admin Baru
+                  </label>
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    maxLength={PASSWORD_MAX_LENGTH}
+                    disabled={lockoutSeconds > 0}
+                    value={confirmNewPassword}
+                    onChange={(e) => {
+                      setConfirmNewPassword(e.target.value.slice(0, PASSWORD_MAX_LENGTH));
+                      setErrorMsg(null);
+                    }}
+                    placeholder="Ketik ulang Kata Sandi baru"
+                    autoComplete="new-password"
+                    className="w-full px-3.5 py-2 bg-black/65 border border-amber-500/30 rounded-xl text-xs sm:text-sm font-mono text-amber-100 placeholder:text-xs placeholder:font-sans placeholder-stone-500 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/40 disabled:opacity-50"
+                  />
+                  <p className="text-[10px] text-amber-300/85 mt-1 leading-snug">
+                    Kata Sandi di-hash secara kriptografis (PBKDF2) sebelum disimpan ke Cloud Supabase.
+                  </p>
+                </div>
               </div>
             )}
 
@@ -587,48 +587,6 @@ export const WebPinGatekeeper: React.FC<WebPinGatekeeperProps> = ({
               </div>
             )}
 
-            {/* 2. Opsional Numpad Virtual (Disembunyikan Secara Default) */}
-            {showScreenKeypad && (
-              <div className="grid grid-cols-3 gap-1.5 pt-0.5">
-                {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
-                  <button
-                    key={digit}
-                    type="button"
-                    disabled={lockoutSeconds > 0}
-                    onClick={() => handleDigitClick(digit)}
-                    className="py-1.5 sm:py-2 rounded-lg bg-white/5 hover:bg-amber-500/20 active:scale-95 border border-amber-500/25 hover:border-amber-400/50 text-amber-50 font-bold text-xs sm:text-sm transition-all cursor-pointer disabled:opacity-40"
-                  >
-                    {digit}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  disabled={lockoutSeconds > 0}
-                  onClick={handleClear}
-                  className="py-1.5 sm:py-2 rounded-lg bg-black/50 hover:bg-rose-950/60 border border-rose-500/25 text-rose-300 font-bold text-[11px] transition-all cursor-pointer disabled:opacity-40"
-                >
-                  Reset
-                </button>
-                <button
-                  type="button"
-                  disabled={lockoutSeconds > 0}
-                  onClick={() => handleDigitClick('0')}
-                  className="py-1.5 sm:py-2 rounded-lg bg-white/5 hover:bg-amber-500/20 active:scale-95 border border-amber-500/25 hover:border-amber-400/50 text-amber-50 font-bold text-xs sm:text-sm transition-all cursor-pointer disabled:opacity-40"
-                >
-                  0
-                </button>
-                <button
-                  type="button"
-                  disabled={lockoutSeconds > 0}
-                  onClick={handleBackspace}
-                  className="py-1.5 sm:py-2 rounded-lg bg-black/50 hover:bg-amber-500/15 border border-amber-500/25 text-amber-300 flex items-center justify-center transition-all cursor-pointer disabled:opacity-40"
-                  title="Hapus 1 karakter"
-                >
-                  <Delete className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
-
             {/* Submit Button dengan Aksen Emas Mewah */}
             <button
               type="submit"
@@ -641,7 +599,7 @@ export const WebPinGatekeeper: React.FC<WebPinGatekeeperProps> = ({
                   : isVerifying
                   ? 'Memverifikasi Kredensial...'
                   : isInitialAdminSetup && loginRole === 'admin'
-                  ? 'Simpan & Masuk Panel Admin'
+                  ? 'Simpan Kata Sandi & Masuk Admin'
                   : loginRole === 'admin'
                   ? 'Verifikasi & Masuk Panel Admin'
                   : 'Verifikasi & Buka Portal Karyawan'}
@@ -654,3 +612,4 @@ export const WebPinGatekeeper: React.FC<WebPinGatekeeperProps> = ({
     </div>
   );
 };
+

@@ -200,6 +200,10 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   };
 
   const [trackerFilter, setTrackerFilter] = React.useState<'ALL_ALERTS' | 'LE_7' | 'LE_30' | 'ALL'>('ALL_ALERTS');
+  const [showAllTrackerItems, setShowAllTrackerItems] = React.useState(false);
+  const [showAllMonthBirthdays, setShowAllMonthBirthdays] = React.useState(false);
+  const [showAllExpiringContracts, setShowAllExpiringContracts] = React.useState(false);
+  const [showAllPendingApprovals, setShowAllPendingApprovals] = React.useState(false);
   const [extendingEmp, setExtendingEmp] = React.useState<Employee | null>(null);
   const [extendTargetDate, setExtendTargetDate] = React.useState<string>('');
   const [extendMonthsPreset, setExtendMonthsPreset] = React.useState<number>(6);
@@ -271,17 +275,25 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   }, [contractEmployeesInfo]);
 
   const warning30DaysList = React.useMemo(() => {
-    return contractEmployeesInfo.filter(
-      ({ tracker }) => tracker.isWithin30Days || tracker.isExpired
-    );
+    return contractEmployeesInfo
+      .filter(({ tracker }) => tracker.isWithin30Days || tracker.isExpired)
+      .sort((a, b) => {
+        const aDays = a.tracker.daysRemaining ?? 9999;
+        const bDays = b.tracker.daysRemaining ?? 9999;
+        return aDays - bDays;
+      });
   }, [contractEmployeesInfo]);
 
   const filteredTrackerItems = React.useMemo(() => {
     if (trackerFilter === 'LE_7') return critical7DaysList;
     if (trackerFilter === 'LE_30') return warning30DaysList;
     if (trackerFilter === 'ALL') return contractEmployeesInfo;
-    return warning30DaysList.length > 0 ? warning30DaysList : contractEmployeesInfo;
+    return warning30DaysList;
   }, [trackerFilter, critical7DaysList, warning30DaysList, contractEmployeesInfo]);
+
+  const visibleTrackerItems = React.useMemo(() => {
+    return showAllTrackerItems ? filteredTrackerItems : filteredTrackerItems.slice(0, 6);
+  }, [filteredTrackerItems, showAllTrackerItems]);
 
   const handleOpenExtendModal = (emp: Employee) => {
     const todayWib = getJakartaDateString();
@@ -349,6 +361,18 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   };
 
   // Dynamic Employee Birthdays from real active employees
+  const { currentMonthName, todayJakartaDay } = React.useMemo(() => {
+    const monthsFull = [
+      'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+      'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+    ];
+    const parts = getJakartaDateParts();
+    return {
+      currentMonthName: monthsFull[parts.month - 1] || 'Bulan Ini',
+      todayJakartaDay: parts.day,
+    };
+  }, []);
+
   const employeeBirthdays = React.useMemo(() => {
     const monthsShort = [
       'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
@@ -380,6 +404,20 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       .filter((item): item is NonNullable<typeof item> => item !== null)
       .sort((a, b) => a.monthDiff - b.monthDiff || a.day - b.day);
   }, [activeEmployees]);
+
+  const currentMonthBirthdays = React.useMemo(() => {
+    return employeeBirthdays
+      .filter((b) => b.isThisMonth)
+      .sort((a, b) => a.day - b.day);
+  }, [employeeBirthdays]);
+
+  const visibleMonthBirthdays = React.useMemo(() => {
+    return showAllMonthBirthdays ? currentMonthBirthdays : currentMonthBirthdays.slice(0, 5);
+  }, [currentMonthBirthdays, showAllMonthBirthdays]);
+
+  const visibleExpiringContracts = React.useMemo(() => {
+    return showAllExpiringContracts ? warning30DaysList : warning30DaysList.slice(0, 5);
+  }, [warning30DaysList, showAllExpiringContracts]);
 
   // Dynamic KPI summary strictly for unique departments that have active employees
   const activeKpiSummary = React.useMemo(() => {
@@ -599,8 +637,34 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
     deptCostMap[dept].amount += p.takeHomePay;
   });
 
+  // Unified pending approval queue for compact display + toggle
+  const unifiedPendingApprovals = React.useMemo(() => {
+    type PendingItem =
+      | { kind: 'reimbursement'; id: string; data: ReimbursementClaim }
+      | { kind: 'leave'; id: string; data: LeaveRequest }
+      | { kind: 'overtime'; id: string; data: OvertimeRequest };
+
+    return [
+      ...pendingReimbursements.map(
+        (r): PendingItem => ({ kind: 'reimbursement', id: `rmb-${r.id}`, data: r })
+      ),
+      ...pendingLeaves.map(
+        (l): PendingItem => ({ kind: 'leave', id: `lv-${l.id}`, data: l })
+      ),
+      ...pendingOvertimes.map(
+        (o): PendingItem => ({ kind: 'overtime', id: `ot-${o.id}`, data: o })
+      ),
+    ];
+  }, [pendingReimbursements, pendingLeaves, pendingOvertimes]);
+
+  const visiblePendingApprovals = React.useMemo(() => {
+    return showAllPendingApprovals
+      ? unifiedPendingApprovals
+      : unifiedPendingApprovals.slice(0, 5);
+  }, [unifiedPendingApprovals, showAllPendingApprovals]);
+
   return (
-    <div className="space-y-6 w-full max-w-full overflow-x-hidden">
+    <div className="space-y-5 w-full max-w-full overflow-x-hidden">
       {/* Welcome & Payroll Period Banner */}
       <div className="bg-[#141414] bg-cover bg-center rounded-2xl p-6 text-white shadow-xl border border-amber-500/30 relative overflow-hidden">
         {/* Background Logo TGI & Overlay Gelap Transparan bg-black/65 */}
@@ -829,8 +893,11 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setTrackerFilter(tab.id)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                onClick={() => {
+                  setTrackerFilter(tab.id);
+                  setShowAllTrackerItems(false);
+                }}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                   trackerFilter === tab.id
                     ? 'bg-indigo-600 text-white shadow-2xs'
                     : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
@@ -863,7 +930,11 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             <div className="flex items-center gap-2.5 text-slate-600">
               <CheckCircle className="w-4 h-4 text-amber-600 shrink-0" />
               <span>
-                Tidak ada kontrak PKWT atau masa probation yang berakhir dalam ≤ 30 hari ke depan.
+                {trackerFilter === 'LE_7'
+                  ? 'Tidak ada kontrak PKWT atau masa probation kritis dalam ≤ 7 hari ke depan.'
+                  : trackerFilter === 'ALL'
+                  ? 'Tidak ada karyawan berstatus kontrak (PKWT) atau probation saat ini.'
+                  : 'Tidak ada kontrak PKWT atau masa probation yang berakhir dalam ≤ 30 hari ke depan.'}
               </span>
             </div>
             <button
@@ -875,109 +946,134 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {filteredTrackerItems.map(({ emp, tracker }) => {
-              const isCrit = tracker.isWithin7Days || tracker.isExpired;
-              const isWarn = tracker.isWithin30Days;
-              return (
-                <div
-                  key={emp.id}
-                  className={`p-3.5 rounded-xl border flex flex-col justify-between gap-3 ${
-                    isCrit
-                      ? 'bg-rose-50/70 border-rose-200'
-                      : isWarn
-                      ? 'bg-amber-50/70 border-amber-200'
-                      : 'bg-slate-50/80 border-slate-200'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2.5">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <img
-                        src={emp.avatarUrl}
-                        alt={emp.fullName}
-                        className="w-9 h-9 rounded-full object-cover border border-white shadow-2xs shrink-0"
-                      />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="font-bold text-xs text-slate-900 truncate">
-                            {emp.fullName}
-                          </span>
-                          <span className="font-mono text-[10px] text-slate-500">
-                            ({emp.nik})
-                          </span>
+          <div className="space-y-3">
+            <div
+              className={`grid grid-cols-1 md:grid-cols-2 gap-3 ${
+                showAllTrackerItems && filteredTrackerItems.length > 6
+                  ? 'max-h-[380px] overflow-y-auto pr-1'
+                  : ''
+              }`}
+            >
+              {visibleTrackerItems.map(({ emp, tracker }) => {
+                const isCrit = tracker.isWithin7Days || tracker.isExpired;
+                const isWarn = tracker.isWithin30Days;
+                return (
+                  <div
+                    key={emp.id}
+                    className={`p-3.5 rounded-xl border flex flex-col justify-between gap-3 ${
+                      isCrit
+                        ? 'bg-rose-50/70 border-rose-200'
+                        : isWarn
+                        ? 'bg-amber-50/70 border-amber-200'
+                        : 'bg-slate-50/80 border-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <img
+                          src={emp.avatarUrl}
+                          alt={emp.fullName}
+                          className="w-9 h-9 rounded-full object-cover border border-white shadow-2xs shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-bold text-xs text-slate-900 truncate">
+                              {emp.fullName}
+                            </span>
+                            <span className="font-mono text-[10px] text-slate-500">
+                              ({emp.nik})
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-600 truncate">
+                            {emp.role} • {emp.department} ({emp.employmentStatus})
+                          </p>
                         </div>
-                        <p className="text-[11px] text-slate-600 truncate">
-                          {emp.role} • {emp.department} ({emp.employmentStatus})
-                        </p>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${tracker.badgeClass}`}
+                      >
+                        {tracker.badgeText}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-[11px] bg-white/80 p-2.5 rounded-lg border border-slate-200/70 tabular-nums">
+                      <div>
+                        <span className="text-slate-500 block text-[10px]">
+                          Akhir Kontrak (contract_end_date):
+                        </span>
+                        <span className="font-mono font-bold text-slate-800">
+                          {tracker.contractEndDate
+                            ? formatIndoDate(tracker.contractEndDate)
+                            : '-'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block text-[10px]">
+                          Akhir Probation (probation_end_date):
+                        </span>
+                        <span className="font-mono font-bold text-slate-800">
+                          {tracker.probationEndDate
+                            ? formatIndoDate(tracker.probationEndDate)
+                            : '-'}
+                        </span>
                       </div>
                     </div>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${tracker.badgeClass}`}
-                    >
-                      {tracker.badgeText}
-                    </span>
-                  </div>
 
-                  <div className="grid grid-cols-2 gap-2 text-[11px] bg-white/80 p-2.5 rounded-lg border border-slate-200/70">
-                    <div>
-                      <span className="text-slate-500 block text-[10px]">
-                        Akhir Kontrak (contract_end_date):
-                      </span>
-                      <span className="font-mono font-bold text-slate-800">
-                        {tracker.contractEndDate
-                          ? formatIndoDate(tracker.contractEndDate)
-                          : '-'}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block text-[10px]">
-                        Akhir Probation (probation_end_date):
-                      </span>
-                      <span className="font-mono font-bold text-slate-800">
-                        {tracker.probationEndDate
-                          ? formatIndoDate(tracker.probationEndDate)
-                          : '-'}
-                      </span>
-                    </div>
-                  </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenExtendModal(emp)}
+                          className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px] inline-flex items-center gap-1 shadow-2xs transition-colors cursor-pointer"
+                        >
+                          <Calendar className="w-3 h-3" />
+                          <span>Perpanjang Kontrak</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleConvertToPkwtt(emp)}
+                          className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-yellow-600 hover:from-amber-400 hover:to-yellow-500 text-neutral-950 font-bold text-[11px] inline-flex items-center gap-1 shadow-2xs transition-colors cursor-pointer"
+                        >
+                          <CheckCircle className="w-3 h-3" />
+                          <span>Ubah ke PKWTT</span>
+                        </button>
+                      </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => handleOpenExtendModal(emp)}
-                        className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px] inline-flex items-center gap-1 shadow-2xs transition-colors cursor-pointer"
+                      <a
+                        href={getContractReminderWhatsAppUrl(
+                          emp,
+                          tracker.daysRemaining,
+                          companyConfig.companyName
+                        )}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-yellow-600 hover:from-amber-400 hover:to-yellow-500 text-neutral-950 font-bold text-[10px] inline-flex items-center gap-1 transition-colors"
                       >
-                        <Calendar className="w-3 h-3" />
-                        <span>Perpanjang Kontrak</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleConvertToPkwtt(emp)}
-                        className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-yellow-600 hover:from-amber-400 hover:to-yellow-500 text-neutral-950 font-semibold font-bold text-[11px] inline-flex items-center gap-1 shadow-2xs transition-colors cursor-pointer"
-                      >
-                        <CheckCircle className="w-3 h-3" />
-                        <span>Ubah ke PKWTT</span>
-                      </button>
+                        <MessageCircle className="w-3 h-3" />
+                        <span>WA</span>
+                      </a>
                     </div>
-
-                    <a
-                      href={getContractReminderWhatsAppUrl(
-                        emp,
-                        tracker.daysRemaining,
-                        companyConfig.companyName
-                      )}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-yellow-600 hover:from-amber-400 hover:to-yellow-500 text-neutral-950 font-semibold font-bold text-[10px] inline-flex items-center gap-1 transition-colors"
-                    >
-                      <MessageCircle className="w-3 h-3" />
-                      <span>WA</span>
-                    </a>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
+
+            {filteredTrackerItems.length > 6 && (
+              <div className="flex items-center justify-between pt-1 border-t border-slate-100 text-xs">
+                <span className="text-[11px] text-slate-500 tabular-nums">
+                  Menampilkan {visibleTrackerItems.length} dari {filteredTrackerItems.length} data kontrak/probation
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowAllTrackerItems((prev) => !prev)}
+                  className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 cursor-pointer whitespace-nowrap"
+                >
+                  {showAllTrackerItems
+                    ? 'Tampilkan Lebih Ringkas'
+                    : `Lihat Semua (${filteredTrackerItems.length})`}
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -1171,177 +1267,393 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         onNavigatePayroll={() => onNavigateTab('payroll')}
       />
 
-      {/* Main Grid: Pending Approvals & Department Payroll Distribution */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Column 1 & 2: Pending Approvals & Presensi Terkini */}
-        <div className="lg:col-span-2 space-y-6 min-w-0">
-          {/* Pending Approval Section (Direct Action) */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-2">
-                <div className="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></div>
-                <h3 className="font-bold text-sm text-slate-800">
-                  Persetujuan Perlu Tindakan ({totalPendingActions})
+      {/* Pengingat & Agenda HR (Ringkas: Ulang Tahun Bulan Berjalan & Kontrak ≤ 30 Hari) */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 rounded-xl bg-amber-50 text-amber-600 shrink-0">
+              <Calendar className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="font-bold text-sm text-slate-900">Pengingat &amp; Agenda HR</h3>
+              <p className="text-[11px] text-slate-500">
+                Ulang tahun bulan {currentMonthName} &amp; kontrak berakhir dalam ≤ 30 hari ke depan
+              </p>
+            </div>
+          </div>
+
+          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50/70 border border-amber-200/80 text-[11px] text-amber-900 shrink-0">
+            <CheckCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+            <span>
+              <strong>PPh 21 Coretax:</strong> Batas lapor SPT Masa tgl 20 bulan berikutnya
+            </span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
+          {/* Sub-panel 1: Ulang Tahun Bulan Berjalan */}
+          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/80 flex flex-col justify-between gap-2.5">
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Gift className="w-4 h-4 text-pink-500 shrink-0" />
+                  <span className="font-bold text-xs text-slate-800">
+                    Ulang Tahun Bulan {currentMonthName}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 text-[10px] font-bold text-slate-600 tabular-nums">
+                    {currentMonthBirthdays.length} Staf
+                  </span>
+                </div>
+                {currentMonthBirthdays.length > 5 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllMonthBirthdays((prev) => !prev)}
+                    className="text-[11px] font-semibold text-amber-700 hover:text-amber-800 cursor-pointer whitespace-nowrap"
+                  >
+                    {showAllMonthBirthdays
+                      ? 'Ringkas'
+                      : `Lihat Semua (${currentMonthBirthdays.length})`}
+                  </button>
+                )}
+              </div>
+
+              {currentMonthBirthdays.length === 0 ? (
+                <p className="text-[11px] text-slate-500 py-3 px-3 bg-white/80 rounded-lg border border-dashed border-slate-200">
+                  Tidak ada karyawan aktif yang berulang tahun pada bulan {currentMonthName}.
+                </p>
+              ) : (
+                <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
+                  {visibleMonthBirthdays.map((b) => {
+                    const isToday = b.day === todayJakartaDay;
+                    return (
+                      <div
+                        key={b.emp.id}
+                        className={`flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-lg border text-xs ${
+                          isToday
+                            ? 'bg-pink-50/80 border-pink-200'
+                            : 'bg-white border-slate-200/70'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <img
+                            src={b.emp.avatarUrl}
+                            alt={b.emp.fullName}
+                            className="w-6 h-6 rounded-full object-cover shrink-0 border border-slate-200"
+                          />
+                          <div className="min-w-0">
+                            <span className="font-semibold text-slate-900 truncate block leading-tight">
+                              {b.emp.fullName}
+                            </span>
+                            <span className="text-[10px] text-slate-500 truncate block">
+                              {b.emp.department || 'Operasional'} • {b.emp.role}
+                            </span>
+                          </div>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded-md font-mono text-[10px] font-bold shrink-0 tabular-nums ${
+                            isToday
+                              ? 'bg-pink-600 text-white'
+                              : 'bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          {isToday ? `Hari Ini (${b.monthLabel})` : b.monthLabel}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Sub-panel 2: Kontrak Berakhir <= 30 Hari */}
+          <div
+            className={`p-3.5 rounded-xl border flex flex-col justify-between gap-2.5 ${
+              warning30DaysList.length > 0
+                ? 'bg-amber-50/50 border-amber-200/90'
+                : 'bg-slate-50/80 border-slate-200/80'
+            }`}
+          >
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <FileCheck2
+                    className={`w-4 h-4 shrink-0 ${
+                      warning30DaysList.length > 0 ? 'text-amber-600' : 'text-indigo-600'
+                    }`}
+                  />
+                  <span
+                    className={`font-bold text-xs ${
+                      warning30DaysList.length > 0 ? 'text-amber-950' : 'text-slate-800'
+                    }`}
+                  >
+                    Kontrak Berakhir ≤ 30 Hari
+                  </span>
+                  <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 text-[10px] font-bold text-slate-700 tabular-nums">
+                    {warning30DaysList.length} Staf
+                  </span>
+                </div>
+                {warning30DaysList.length > 5 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllExpiringContracts((prev) => !prev)}
+                    className="text-[11px] font-semibold text-amber-700 hover:text-amber-800 cursor-pointer whitespace-nowrap"
+                  >
+                    {showAllExpiringContracts
+                      ? 'Ringkas'
+                      : `Lihat Semua (${warning30DaysList.length})`}
+                  </button>
+                )}
+              </div>
+
+              {warning30DaysList.length === 0 ? (
+                <p className="text-[11px] text-slate-500 py-3 px-3 bg-white/80 rounded-lg border border-dashed border-slate-200">
+                  Tidak ada kontrak PKWT atau masa probation yang berakhir dalam ≤ 30 hari ke depan.
+                </p>
+              ) : (
+                <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
+                  {visibleExpiringContracts.map(({ emp, info, tracker }) => {
+                    const effectiveEnd =
+                      tracker.contractEndDate || tracker.probationEndDate || info.endDate;
+                    const effectiveDays =
+                      tracker.daysRemaining !== null ? tracker.daysRemaining : info.daysRemaining;
+                    return (
+                      <div
+                        key={emp.id}
+                        className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-white border border-slate-200/80 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-semibold text-slate-900 truncate">
+                              {emp.fullName}
+                            </span>
+                            <span className="font-mono text-[10px] text-slate-400 shrink-0">
+                              ({emp.nik})
+                            </span>
+                          </div>
+                          <span className="font-mono text-[10px] text-slate-600 tabular-nums block">
+                            s/d {formatIndoDate(effectiveEnd)} • {tracker.badgeText || info.badgeText}
+                          </span>
+                        </div>
+                        <a
+                          href={getContractReminderWhatsAppUrl(
+                            emp,
+                            effectiveDays,
+                            companyConfig.companyName
+                          )}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-amber-500 to-yellow-600 hover:from-amber-400 hover:to-yellow-500 text-neutral-950 font-bold text-[10px] inline-flex items-center gap-1 shadow-2xs transition-colors shrink-0 whitespace-nowrap"
+                        >
+                          <MessageCircle className="w-3 h-3" />
+                          <span>WA</span>
+                        </a>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom Metrics: 2-Column Desktop Grid (Persetujuan, Log Presensi, Distribusi Gaji, KPI Departemen) */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
+        {/* Card 1: Persetujuan Perlu Tindakan */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-col justify-between min-w-0">
+          <div className="flex flex-col flex-1 min-h-0">
+            <div className="flex items-center justify-between gap-2 mb-3.5 pb-2.5 border-b border-slate-100">
+              <div className="flex items-center gap-2 min-w-0">
+                <h3 className="font-bold text-sm text-slate-900 truncate">
+                  Persetujuan Perlu Tindakan
                 </h3>
+                <span
+                  className={`px-2 py-0.5 rounded-md text-[11px] font-bold tabular-nums shrink-0 ${
+                    totalPendingActions > 0
+                      ? 'bg-amber-100 text-amber-900'
+                      : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  {totalPendingActions}
+                </span>
               </div>
               <button
+                type="button"
                 onClick={() => onNavigateTab('leave')}
-                className="text-xs text-amber-600 hover:text-amber-700 font-semibold flex items-center gap-1 cursor-pointer"
+                className="text-xs text-amber-600 hover:text-amber-700 font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
               >
-                Lihat Semua <ChevronRight className="w-3.5 h-3.5" />
+                Kelola Semua <ChevronRight className="w-3.5 h-3.5" />
               </button>
             </div>
 
             {totalPendingActions === 0 ? (
-              <div className="text-center py-8 text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
-                <CheckCircle className="w-8 h-8 mx-auto text-amber-500 mb-2" />
-                <p className="text-xs font-medium text-slate-600">Semua pengajuan telah diproses!</p>
-                <p className="text-[11px] text-slate-400 mt-0.5">Tidak ada klaim cuti, lembur, atau reimbursement yang menunggu persetujuan.</p>
+              <div className="flex-1 flex flex-col items-center justify-center text-center py-8 px-4 text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                <CheckCircle className="w-7 h-7 text-amber-500 mb-2" />
+                <p className="text-xs font-semibold text-slate-700">Semua pengajuan telah diproses!</p>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Tidak ada klaim cuti, lembur, atau reimbursement yang menunggu persetujuan.
+                </p>
               </div>
             ) : (
-              <div className="space-y-3">
-                {/* Pending Reimbursements */}
-                {pendingReimbursements.map((rmb) => {
-                  const emp = employees.find((e) => e.id === rmb.employeeId);
-                  return (
-                    <div
-                      key={rmb.id}
-                      className="p-3.5 rounded-xl border border-rose-200/80 bg-rose-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
-                    >
-                      <div className="flex items-start gap-3">
-                        <img
-                          src={emp?.avatarUrl}
-                          alt={emp?.fullName}
-                          className="w-8 h-8 rounded-full object-cover shrink-0"
-                        />
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-semibold text-slate-900">{emp?.fullName}</span>
-                            <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-semibold text-[10px]">
-                              Reimbursement: {rmb.category}
-                            </span>
+              <div className="space-y-2.5 max-h-[340px] overflow-y-auto pr-1">
+                {visiblePendingApprovals.map((item) => {
+                  if (item.kind === 'reimbursement') {
+                    const rmb = item.data;
+                    const emp = employees.find((e) => e.id === rmb.employeeId);
+                    return (
+                      <div
+                        key={item.id}
+                        className="p-3 rounded-xl border border-rose-200/80 bg-rose-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs"
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <img
+                            src={emp?.avatarUrl}
+                            alt={emp?.fullName}
+                            className="w-7 h-7 rounded-full object-cover shrink-0 mt-0.5"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-semibold text-slate-900 truncate">
+                                {emp?.fullName}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 font-semibold text-[10px]">
+                                Reimbursement: {rmb.category}
+                              </span>
+                            </div>
+                            <p className="text-slate-600 mt-0.5 tabular-nums">
+                              <strong className="text-rose-900">{formatRupiah(rmb.amount)}</strong> •{' '}
+                              {formatIndoDate(rmb.date)}
+                            </p>
+                            <p className="text-slate-500 text-[11px] truncate">"{rmb.description}"</p>
                           </div>
-                          <p className="text-slate-600 mt-0.5">
-                            Nominal: <strong className="text-rose-900">{formatRupiah(rmb.amount)}</strong> • Tanggal: {formatIndoDate(rmb.date)}
-                          </p>
-                          <p className="text-slate-500 text-[11px] truncate max-w-sm">"{rmb.description}"</p>
                         </div>
-                      </div>
-                      <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
                         <button
                           type="button"
                           onClick={() => onNavigateTab('reimbursement')}
-                          className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-semibold rounded-lg text-xs shadow-xs transition-colors cursor-pointer flex items-center gap-1"
+                          className="px-2.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-semibold rounded-lg text-[11px] shadow-xs transition-colors cursor-pointer inline-flex items-center gap-1 self-end sm:self-center shrink-0 whitespace-nowrap"
                         >
-                          <Receipt className="w-3.5 h-3.5" />
-                          <span>Periksa Struk & ACC</span>
+                          <Receipt className="w-3 h-3" />
+                          <span>Periksa &amp; ACC</span>
                         </button>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  }
 
-                {/* Pending Leaves */}
-                {pendingLeaves.map((leave) => {
-                  const emp = employees.find((e) => e.id === leave.employeeId);
-                  return (
-                    <div
-                      key={leave.id}
-                      className="p-3.5 rounded-xl border border-amber-200/80 bg-amber-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
-                    >
-                      <div className="flex items-start gap-3">
-                        <img
-                          src={emp?.avatarUrl}
-                          alt={emp?.fullName}
-                          className="w-8 h-8 rounded-full object-cover shrink-0"
-                        />
-                        <div>
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-semibold text-slate-900">{emp?.fullName}</span>
-                            <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold text-[10px]">
-                              {leave.type}
-                            </span>
-                            {leave.attachmentUrl && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setPreviewLeaveAttachment({
-                                    title: `Bukti Pendukung Cuti / Izin — ${leave.type}`,
-                                    subtitle: `${emp?.fullName || 'Karyawan'} • ${formatIndoDate(
-                                      leave.startDate
-                                    )} s/d ${formatIndoDate(leave.endDate)}`,
-                                    imageUrl: leave.attachmentUrl!,
-                                    fileName: leave.attachmentName || `Bukti-Cuti-${leave.id}.jpg`,
-                                  })
-                                }
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-100 hover:bg-indigo-200 text-indigo-800 font-bold text-[10px] cursor-pointer"
-                              >
-                                <Eye className="w-3 h-3" />
-                                <span>Lihat Bukti</span>
-                              </button>
-                            )}
+                  if (item.kind === 'leave') {
+                    const leave = item.data;
+                    const emp = employees.find((e) => e.id === leave.employeeId);
+                    return (
+                      <div
+                        key={item.id}
+                        className="p-3 rounded-xl border border-amber-200/80 bg-amber-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs"
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <img
+                            src={emp?.avatarUrl}
+                            alt={emp?.fullName}
+                            className="w-7 h-7 rounded-full object-cover shrink-0 mt-0.5"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-semibold text-slate-900 truncate">
+                                {emp?.fullName}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold text-[10px]">
+                                {leave.type}
+                              </span>
+                              {leave.attachmentUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPreviewLeaveAttachment({
+                                      title: `Bukti Pendukung Cuti / Izin — ${leave.type}`,
+                                      subtitle: `${emp?.fullName || 'Karyawan'} • ${formatIndoDate(
+                                        leave.startDate
+                                      )} s/d ${formatIndoDate(leave.endDate)}`,
+                                      imageUrl: leave.attachmentUrl!,
+                                      fileName: leave.attachmentName || `Bukti-Cuti-${leave.id}.jpg`,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-100 hover:bg-indigo-200 text-indigo-800 font-bold text-[10px] cursor-pointer"
+                                >
+                                  <Eye className="w-3 h-3" />
+                                  <span>Bukti</span>
+                                </button>
+                              )}
+                            </div>
+                            <p className="text-slate-600 mt-0.5 tabular-nums">
+                              {formatIndoDate(leave.startDate)} s/d {formatIndoDate(leave.endDate)} (
+                              {leave.totalDays} Hr)
+                            </p>
+                            <p className="text-slate-500 text-[11px] italic truncate">"{leave.reason}"</p>
                           </div>
-                          <p className="text-slate-600 mt-0.5">
-                            {formatIndoDate(leave.startDate)} s/d {formatIndoDate(leave.endDate)} ({leave.totalDays} Hari)
-                          </p>
-                          <p className="text-slate-400 text-[11px] italic">"{leave.reason}"</p>
+                        </div>
+                        <div className="flex items-center gap-1.5 self-end sm:self-center shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => onApproveLeave(leave.id)}
+                            className="px-2.5 py-1.5 bg-gradient-to-r from-amber-500 to-yellow-600 hover:from-amber-400 hover:to-yellow-500 text-neutral-950 font-semibold rounded-lg text-[11px] shadow-xs transition-colors cursor-pointer"
+                          >
+                            Setujui
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onRejectLeave(leave.id)}
+                            className="px-2 py-1.5 bg-white hover:bg-rose-50 text-rose-600 border border-slate-300 rounded-lg text-[11px] transition-colors cursor-pointer"
+                          >
+                            Tolak
+                          </button>
                         </div>
                       </div>
-                      <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
-                        <button
-                          onClick={() => onApproveLeave(leave.id)}
-                          className="px-3 py-1.5 bg-gradient-to-r from-amber-500 to-yellow-600 hover:from-amber-400 hover:to-yellow-500 text-neutral-950 font-semibold font-semibold rounded-lg text-xs shadow-xs transition-colors cursor-pointer"
-                        >
-                          Setujui
-                        </button>
-                        <button
-                          onClick={() => onRejectLeave(leave.id)}
-                          className="px-2.5 py-1.5 bg-white hover:bg-rose-50 text-rose-600 border border-slate-300 rounded-lg text-xs transition-colors cursor-pointer"
-                        >
-                          Tolak
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
+                    );
+                  }
 
-                {/* Pending Overtimes */}
-                {pendingOvertimes.map((ot) => {
+                  const ot = item.data;
                   const emp = employees.find((e) => e.id === ot.employeeId);
                   return (
                     <div
-                      key={ot.id}
-                      className="p-3.5 rounded-xl border border-indigo-200/80 bg-indigo-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                      key={item.id}
+                      className="p-3 rounded-xl border border-indigo-200/80 bg-indigo-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs"
                     >
-                      <div className="flex items-start gap-3">
+                      <div className="flex items-start gap-2.5 min-w-0">
                         <img
                           src={emp?.avatarUrl}
                           alt={emp?.fullName}
-                          className="w-8 h-8 rounded-full object-cover shrink-0"
+                          className="w-7 h-7 rounded-full object-cover shrink-0 mt-0.5"
                         />
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-semibold text-slate-900">{emp?.fullName}</span>
-                            <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 font-semibold text-[10px]">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-semibold text-slate-900 truncate">
+                              {emp?.fullName}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 font-semibold text-[10px]">
                               Lembur ({ot.hours} Jam)
                             </span>
                           </div>
-                          <p className="text-slate-600 mt-0.5">
-                            Tanggal {formatIndoDate(ot.date)} • Estimasi Upah: <strong className="text-indigo-900">{formatRupiah(ot.calculatedPay)}</strong>
+                          <p className="text-slate-600 mt-0.5 tabular-nums">
+                            {formatIndoDate(ot.date)} •{' '}
+                            <strong className="text-indigo-900">
+                              {formatRupiah(ot.calculatedPay)}
+                            </strong>
                           </p>
-                          <p className="text-slate-400 text-[11px] italic">"{ot.taskDescription}"</p>
+                          <p className="text-slate-500 text-[11px] italic truncate">
+                            "{ot.taskDescription}"
+                          </p>
                         </div>
                       </div>
-                      <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+                      <div className="flex items-center gap-1.5 self-end sm:self-center shrink-0">
                         <button
+                          type="button"
                           onClick={() => onApproveOvertime(ot.id)}
-                          className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-lg text-xs shadow-xs transition-colors cursor-pointer"
+                          className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-lg text-[11px] shadow-xs transition-colors cursor-pointer"
                         >
                           Setujui
                         </button>
                         <button
+                          type="button"
                           onClick={() => onRejectOvertime(ot.id)}
-                          className="px-2.5 py-1.5 bg-white hover:bg-rose-50 text-rose-600 border border-slate-300 rounded-lg text-xs transition-colors cursor-pointer"
+                          className="px-2 py-1.5 bg-white hover:bg-rose-50 text-rose-600 border border-slate-300 rounded-lg text-[11px] transition-colors cursor-pointer"
                         >
                           Tolak
                         </button>
@@ -1353,73 +1665,104 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             )}
           </div>
 
-          {/* Presensi Hari Ini Table Preview */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-            <div className="flex items-center justify-between mb-4">
-              <div>
-                <h3 className="font-bold text-sm text-slate-800">Log Presensi Hari Ini</h3>
-                <p className="text-xs text-slate-500">Live monitoring absensi kantor & WFH</p>
-              </div>
+          {unifiedPendingApprovals.length > 5 && (
+            <div className="flex items-center justify-between pt-3 mt-3 border-t border-slate-100 text-xs">
+              <span className="text-[11px] text-slate-500 tabular-nums">
+                Menampilkan {visiblePendingApprovals.length} dari {unifiedPendingApprovals.length} pengajuan
+              </span>
               <button
-                onClick={() => onNavigateTab('attendance')}
-                className="text-xs text-amber-600 hover:text-amber-700 font-semibold flex items-center gap-1 cursor-pointer"
+                type="button"
+                onClick={() => setShowAllPendingApprovals((prev) => !prev)}
+                className="text-xs font-semibold text-amber-700 hover:text-amber-800 cursor-pointer whitespace-nowrap"
               >
-                Detail Absensi <ChevronRight className="w-3.5 h-3.5" />
+                {showAllPendingApprovals
+                  ? 'Tampilkan Lebih Ringkas'
+                  : `Lihat Semua (${unifiedPendingApprovals.length})`}
               </button>
             </div>
+          )}
+        </div>
 
-            <div className="w-full overflow-x-auto">
+        {/* Card 2: Log Presensi Hari Ini */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-col min-w-0">
+          <div className="flex items-center justify-between gap-2 mb-3.5 pb-2.5 border-b border-slate-100">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h3 className="font-bold text-sm text-slate-900 truncate">Log Presensi Hari Ini</h3>
+                <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-bold tabular-nums shrink-0">
+                  {validAttendances.length} Log
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500">Live monitoring absensi kantor &amp; WFH</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('attendance')}
+              className="text-xs text-amber-600 hover:text-amber-700 font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              Detail Absensi <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {validAttendances.length === 0 ? (
+            <div className="flex-1 flex flex-col items-center justify-center text-center py-8 px-4 text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+              <Clock className="w-7 h-7 text-slate-400 mb-2" />
+              <p className="text-xs font-semibold text-slate-700">Belum ada log presensi hari ini</p>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Data absensi wajah/GPS karyawan hari ini akan muncul otomatis di sini.
+              </p>
+            </div>
+          ) : (
+            <div className="w-full overflow-x-auto max-h-[340px] overflow-y-auto">
               <table className="w-full text-xs text-left">
-                <thead className="bg-slate-50 text-slate-500 font-semibold border-b border-slate-200">
+                <thead className="bg-slate-50 text-slate-500 font-semibold border-b border-slate-200 sticky top-0 z-10">
                   <tr>
-                    <th className="py-2.5 px-3">Karyawan</th>
-                    <th className="py-2.5 px-3">Jam Masuk</th>
-                    <th className="py-2.5 px-3">Jam Pulang</th>
-                    <th className="py-2.5 px-3">Status</th>
-                    <th className="py-2.5 px-3 text-right">Aksi Admin</th>
+                    <th className="py-2 px-2.5">Karyawan</th>
+                    <th className="py-2 px-2">Masuk / Pulang</th>
+                    <th className="py-2 px-2">Status</th>
+                    <th className="py-2 px-2 text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {validAttendances.slice(0, 8).map((att) => {
+                  {validAttendances.slice(0, 10).map((att) => {
                     const emp = employees.find((e) => e.id === att.employeeId);
                     return (
-                      <tr key={att.id} className="hover:bg-slate-50/60 transition-colors">
-                        <td className="py-2.5 px-3">
-                          <div className="flex items-center gap-2">
+                      <tr key={att.id} className="hover:bg-slate-50/70 transition-colors">
+                        <td className="py-2 px-2.5">
+                          <div className="flex items-center gap-2 min-w-0">
                             <img
                               src={emp?.avatarUrl}
                               alt={emp?.fullName}
-                              className="w-6 h-6 rounded-full object-cover"
+                              className="w-6 h-6 rounded-full object-cover shrink-0"
                             />
-                            <div>
-                              <span className="font-semibold text-slate-800 block">
+                            <div className="min-w-0">
+                              <span className="font-semibold text-slate-800 block truncate max-w-[140px]">
                                 {emp?.fullName}
                               </span>
-                              <span className="text-[10px] text-slate-400 font-mono">
+                              <span className="text-[10px] text-slate-400 font-mono tabular-nums">
                                 {formatIndoDate(att.date)}
                               </span>
                             </div>
                           </div>
                         </td>
-                        <td className="py-2.5 px-3 font-mono text-slate-700">{att.checkIn}</td>
-                        <td className="py-2.5 px-3 font-mono text-slate-700">
-                          {att.checkOut || '-'}
+                        <td className="py-2 px-2 font-mono text-[11px] text-slate-700 whitespace-nowrap tabular-nums">
+                          {att.checkIn} <span className="text-slate-400">/</span> {att.checkOut || '-'}
                         </td>
-                        <td className="py-2.5 px-3">
+                        <td className="py-2 px-2">
                           <span
-                            className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                            className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold whitespace-nowrap ${
                               att.status === 'Hadir Tepat Waktu'
-                                ? 'bg-amber-100 text-amber-800'
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/70'
                                 : att.status === 'Terlambat'
                                 ? 'bg-amber-100 text-amber-800'
                                 : 'bg-rose-100 text-rose-800'
                             }`}
                           >
-                            {att.status}
-                            {att.lateMinutes > 0 ? ` (${att.lateMinutes} mnt)` : ''}
+                            {att.status === 'Hadir Tepat Waktu' ? 'Tepat Waktu' : att.status}
+                            {att.lateMinutes > 0 ? ` (${att.lateMinutes}m)` : ''}
                           </span>
                         </td>
-                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                        <td className="py-2 px-2 text-right whitespace-nowrap">
                           <div className="inline-flex items-center justify-end gap-1">
                             <button
                               type="button"
@@ -1428,16 +1771,15 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                               title="Edit Jam Masuk/Pulang atau Status Absensi"
                             >
                               <Edit3 className="w-3 h-3" />
-                              <span>Edit Jam/Status</span>
+                              <span className="hidden xl:inline">Edit</span>
                             </button>
                             <button
                               type="button"
                               onClick={() => setDeletingDashAtt(att)}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold text-[10px] cursor-pointer"
+                              className="inline-flex items-center gap-1 px-1.5 py-1 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold text-[10px] cursor-pointer"
                               title="Hapus Log Presensi"
                             >
                               <Trash2 className="w-3 h-3" />
-                              <span>Hapus Log</span>
                             </button>
                           </div>
                         </td>
@@ -1447,28 +1789,32 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                 </tbody>
               </table>
             </div>
-          </div>
+          )}
         </div>
 
-        {/* Column 3: Biaya Departemen & Agenda / Kalender HR */}
-        <div className="space-y-6 min-w-0">
-          {/* Distribusi Beban Gaji per Departemen (Hanya Departemen Aktif) */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-            <div className="flex items-center justify-between mb-1">
-              <h3 className="font-bold text-sm text-slate-800">
-                Distribusi &amp; Beban Gaji Departemen
-              </h3>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-                {Object.keys(deptCostMap).length} Departemen Aktif
-              </span>
-            </div>
-            <p className="text-xs text-slate-500 mb-4">
-              Menampilkan departemen dengan karyawan aktif beserta total THP periode berjalan
-            </p>
+        {/* Card 3: Distribusi & Beban Gaji Departemen */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-col min-w-0">
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <h3 className="font-bold text-sm text-slate-900">
+              Distribusi &amp; Beban Gaji Departemen
+            </h3>
+            <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200 whitespace-nowrap shrink-0 tabular-nums">
+              {Object.keys(deptCostMap).length} Departemen Aktif
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-500 mb-3.5 pb-2.5 border-b border-slate-100">
+            Departemen dengan karyawan aktif beserta estimasi total THP periode berjalan
+          </p>
 
-            <div className="space-y-3.5">
+          {Object.entries(deptCostMap).filter(([, info]) => info.count > 0).length === 0 ? (
+            <div className="flex-1 flex items-center justify-center text-center py-6 text-xs text-slate-500 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+              Belum ada departemen dengan karyawan aktif.
+            </div>
+          ) : (
+            <div className="space-y-3 max-h-[260px] overflow-y-auto pr-1">
               {Object.entries(deptCostMap)
                 .filter(([, info]) => info.count > 0)
+                .sort((a, b) => b[1].amount - a[1].amount)
                 .map(([dept, info]) => {
                   const percentage =
                     totalTakeHomePay > 0
@@ -1476,14 +1822,14 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                       : 0;
                   return (
                     <div key={dept} className="space-y-1">
-                      <div className="flex justify-between text-xs">
+                      <div className="flex items-center justify-between gap-2 text-xs">
                         <span className="font-medium text-slate-700 truncate">
                           {dept}{' '}
-                          <span className="text-[11px] text-amber-700 font-semibold">
-                            ({info.count} staf aktif)
+                          <span className="text-[11px] text-amber-700 font-semibold tabular-nums">
+                            ({info.count} staf)
                           </span>
                         </span>
-                        <span className="font-semibold text-slate-900">
+                        <span className="font-semibold text-slate-900 tabular-nums shrink-0">
                           {formatRupiah(info.amount)}
                         </span>
                       </div>
@@ -1491,178 +1837,70 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                         <div
                           className="bg-amber-600 h-full rounded-full transition-all duration-500"
                           style={{ width: `${percentage}%` }}
-                        ></div>
+                        />
                       </div>
-                      <span className="text-[10px] text-slate-400 block text-right">
+                      <span className="text-[10px] text-slate-400 block text-right tabular-nums">
                         {percentage}% dari total payroll ({info.count} dari {totalEmployees} karyawan)
                       </span>
                     </div>
                   );
                 })}
             </div>
-          </div>
+          )}
+        </div>
 
-          {/* Capaian KPI Departemen (Hanya Departemen dengan Karyawan Aktif) */}
-          <div className="bg-gradient-to-br from-indigo-950 via-slate-900 to-slate-900 rounded-2xl p-5 shadow-xs text-white border border-indigo-900/40">
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2">
-                <div className="p-1.5 rounded-lg bg-amber-500/20 text-amber-400">
+        {/* Card 4: Kinerja KPI Departemen */}
+        <div className="bg-gradient-to-br from-indigo-950 via-slate-900 to-slate-900 rounded-2xl p-5 shadow-xs text-white border border-indigo-900/40 flex flex-col justify-between gap-4 min-w-0">
+          <div className="space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="p-2 rounded-xl bg-amber-500/20 text-amber-400 shrink-0">
                   <Target className="w-4 h-4" />
                 </div>
-                <div>
-                  <h3 className="font-bold text-sm text-white">Kinerja KPI Departemen</h3>
-                  <span className="text-[10px] text-slate-400">
+                <div className="min-w-0">
+                  <h3 className="font-bold text-sm text-white truncate">Kinerja KPI Departemen</h3>
+                  <span className="text-[11px] text-slate-400 block">
                     {activeKpiSummary.activeDeptCount} Departemen Aktif • Q4 2026
                   </span>
                 </div>
               </div>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
+              <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30 whitespace-nowrap shrink-0 tabular-nums">
                 Grade {activeKpiSummary.avgGrade} ({activeKpiSummary.avgScore}%)
               </span>
             </div>
 
-            <p className="text-xs text-slate-300 leading-relaxed mb-3">
+            <p className="text-xs text-slate-300 leading-relaxed">
               {activeKpiSummary.activeDeptCount > 0
                 ? `Kinerja ${activeKpiSummary.activeDeptCount} departemen aktif (${activeKpiSummary.activeDeptNames}) melampaui target minimum standar perusahaan (90%).`
                 : 'Belum ada departemen dengan karyawan aktif.'}
             </p>
 
-            <div className="grid grid-cols-2 gap-2 text-xs mb-3">
-              <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
-                <span className="text-[10px] text-slate-400 block">Departemen Terbaik:</span>
-                <span className="font-bold text-amber-400 truncate block">
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <div className="p-3 rounded-xl bg-white/5 border border-white/10">
+                <span className="text-[10px] text-slate-400 block mb-0.5">Departemen Terbaik:</span>
+                <span className="font-bold text-amber-400 truncate block tabular-nums">
                   {activeKpiSummary.topDept
                     ? `${activeKpiSummary.topDept.department} (${activeKpiSummary.topDept.score}%)`
                     : '-'}
                 </span>
               </div>
-              <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
-                <span className="text-[10px] text-slate-400 block">Total Metrik Aktif:</span>
-                <span className="font-bold text-white block">
+              <div className="p-3 rounded-xl bg-white/5 border border-white/10">
+                <span className="text-[10px] text-slate-400 block mb-0.5">Total Metrik Aktif:</span>
+                <span className="font-bold text-white block tabular-nums">
                   {activeKpiSummary.totalIndicators} Indikator ({activeKpiSummary.activeDeptCount} Divisi)
                 </span>
               </div>
             </div>
-
-            <button
-              type="button"
-              onClick={() => onNavigateTab('kpi_performance')}
-              className="w-full py-2 bg-gradient-to-r from-amber-500 to-yellow-600 hover:from-amber-400 hover:to-yellow-500 text-neutral-950 font-semibold rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-xs"
-            >
-              Buka Analisis KPI Departemen Aktif <ChevronRight className="w-3.5 h-3.5" />
-            </button>
           </div>
 
-          {/* Agenda & Pengingat HR (100% Data Riil Karyawan) */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-            <div className="flex items-center gap-2 mb-3">
-              <Calendar className="w-4 h-4 text-amber-600" />
-              <h3 className="font-bold text-sm text-slate-800">Pengingat &amp; Agenda HR</h3>
-            </div>
-
-            <div className="space-y-3 text-xs">
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 flex items-start gap-2.5">
-                <Gift className="w-4 h-4 text-pink-500 shrink-0 mt-0.5" />
-                <div>
-                  <span className="font-semibold text-slate-800 block">
-                    Ulang Tahun Karyawan Aktif ({employeeBirthdays.length} Staf)
-                  </span>
-                  {employeeBirthdays.length > 0 ? (
-                    <p className="text-slate-600 text-[11px] mt-0.5 leading-relaxed">
-                      {employeeBirthdays.map((b, idx) => (
-                        <React.Fragment key={b.emp.id}>
-                          {idx > 0 && ' • '}
-                          <strong>{b.emp.fullName}</strong> ({b.monthLabel})
-                        </React.Fragment>
-                      ))}
-                    </p>
-                  ) : (
-                    <p className="text-slate-500 text-[11px] mt-0.5">
-                      Belum ada data tanggal lahir karyawan aktif.
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              <div
-                className={`p-3 rounded-xl border flex items-start gap-2.5 ${
-                  expiringContractEmployees.length > 0
-                    ? 'bg-amber-50 border-amber-200'
-                    : 'bg-slate-50 border-slate-200/80'
-                }`}
-              >
-                <FileCheck2
-                  className={`w-4 h-4 shrink-0 mt-0.5 ${
-                    expiringContractEmployees.length > 0 ? 'text-amber-600' : 'text-indigo-600'
-                  }`}
-                />
-                <div>
-                  <span
-                    className={`font-semibold block ${
-                      expiringContractEmployees.length > 0 ? 'text-amber-900' : 'text-slate-800'
-                    }`}
-                  >
-                    Masa Aktif Kontrak PKWT Karyawan ({contractEmployeesInfo.length} Staf)
-                  </span>
-                  {contractEmployeesInfo.length > 0 ? (
-                    <div className="text-slate-600 text-[11px] mt-1.5 space-y-2">
-                      {contractEmployeesInfo.map(({ emp, info }) => {
-                        const isH30 =
-                          !info.isPermanent &&
-                          (info.isExpiringSoon ||
-                            info.isExpired ||
-                            (info.daysRemaining !== null && info.daysRemaining <= 30));
-                        return (
-                          <div
-                            key={emp.id}
-                            className="flex flex-wrap items-center justify-between gap-2 bg-white/70 p-2 rounded-lg border border-slate-200/70"
-                          >
-                            <div>
-                              <span className="block">
-                                <strong>{emp.fullName}</strong> ({emp.nik})
-                              </span>
-                              <span className="font-mono text-[10px] text-slate-600">
-                                s/d {formatIndoDate(info.endDate)} • {info.badgeText}
-                              </span>
-                            </div>
-                            {isH30 && (
-                              <a
-                                href={getContractReminderWhatsAppUrl(
-                                  emp,
-                                  info.daysRemaining,
-                                  companyConfig.companyName
-                                )}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-amber-500 to-yellow-600 hover:from-amber-400 hover:to-yellow-500 text-neutral-950 font-semibold font-bold text-[10px] inline-flex items-center gap-1 shadow-2xs transition-colors shrink-0"
-                              >
-                                <MessageCircle className="w-3 h-3" />
-                                <span>Ingatkan Kontrak (WA)</span>
-                              </a>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <p className="text-slate-500 text-[11px] mt-0.5">
-                      Seluruh karyawan aktif berstatus tetap (PKWTT).
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              <div className="p-3 rounded-xl bg-amber-50/60 border border-amber-200/80 flex items-start gap-2.5">
-                <CheckCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                <div>
-                  <span className="font-semibold text-amber-900 block">Penyetoran Pajak PPh 21 (Coretax)</span>
-                  <p className="text-amber-700 text-[11px] mt-0.5">
-                    Batas akhir pelaporan SPT Masa PPh 21 (Sistem Coretax DJP 2026): Tanggal 20 bulan berikutnya.
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
+          <button
+            type="button"
+            onClick={() => onNavigateTab('kpi_performance')}
+            className="w-full py-2.5 bg-gradient-to-r from-amber-500 to-yellow-600 hover:from-amber-400 hover:to-yellow-500 text-neutral-950 font-semibold rounded-xl text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-xs"
+          >
+            <span>Buka Analisis KPI Departemen Aktif</span>
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
         </div>
       </div>
 

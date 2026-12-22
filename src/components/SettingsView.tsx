@@ -924,9 +924,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           }`}
         >
           <KeyRound className="w-4 h-4 text-purple-600" />
-          <span>Setting PIN & Password Akun</span>
+          <span>Setting Kata Sandi &amp; Keamanan</span>
           <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-purple-100 text-purple-800 font-bold">
-            PIN per Akun
+            Hash PBKDF2
           </span>
         </button>
 

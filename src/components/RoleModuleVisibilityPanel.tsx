@@ -36,6 +36,10 @@ import {
   Gift,
   FileMinus2,
   HandCoins,
+  Eye,
+  EyeOff,
+  RefreshCw,
+  Copy,
 } from 'lucide-react';
 import {
   CompanyConfig,
@@ -53,6 +57,12 @@ import { initialRolePermissions } from '../mockData';
 import {
   registerAllowedAdminEmails,
   updateAdminPinSecure,
+  validatePasswordPolicy,
+  generateStrongPassword,
+  getCloudAdminPinHashMap,
+  hasConfiguredAdminPasswordForEmail,
+  PASSWORD_MIN_LENGTH,
+  PASSWORD_MAX_LENGTH,
 } from '../services/authSecurityService';
 
 export interface ModuleDefinition {
@@ -252,11 +262,11 @@ export const ALL_DASHBOARD_MODULES: ModuleDefinition[] = [
   },
   {
     id: 'settings',
-    label: 'Setting PIN & Sistem',
+    label: 'Setting Kata Sandi & Sistem',
     category: 'Administrasi & Keamanan',
     icon: SettingsIcon,
     description:
-      'Konfigurasi cut-off payroll, lokasi GPS multi-cabang, PIN akses, dan parameter perusahaan.',
+      'Konfigurasi cut-off payroll, lokasi GPS multi-cabang, kata sandi terenkripsi, dan parameter perusahaan.',
     sensitive: true,
   },
 ];
@@ -507,6 +517,15 @@ export const RoleModuleVisibilityPanel: React.FC<RoleModuleVisibilityPanelProps>
   });
   const [adminAccountSearch, setAdminAccountSearch] = useState('');
   const [isSavingAdminPin, setIsSavingAdminPin] = useState(false);
+  const [showNewAdminPassword, setShowNewAdminPassword] = useState(false);
+
+  // Modal state for setting / resetting an Admin account's Kata Sandi
+  const [passwordModalTarget, setPasswordModalTarget] = useState<GoogleAdminAccount | null>(null);
+  const [modalNewPassword, setModalNewPassword] = useState('');
+  const [modalConfirmPassword, setModalConfirmPassword] = useState('');
+  const [showModalPassword, setShowModalPassword] = useState(false);
+  const [isUpdatingModalPassword, setIsUpdatingModalPassword] = useState(false);
+  const [modalPasswordError, setModalPasswordError] = useState<string | null>(null);
 
   useEffect(() => {
     if (initialSection === 'admin_accounts') {
@@ -1248,7 +1267,7 @@ export const RoleModuleVisibilityPanel: React.FC<RoleModuleVisibilityPanelProps>
     const cleanEmail = newAdminForm.email.trim().toLowerCase();
     const cleanName = newAdminForm.name.trim() || cleanEmail.split('@')[0];
     const cleanRole = newAdminForm.role.trim() || 'Viewer / Auditor';
-    const cleanPin = newAdminForm.accessPin.trim();
+    const cleanPassword = newAdminForm.accessPin.trim();
 
     if (!cleanEmail || !cleanEmail.includes('@')) {
       triggerToast('Masukkan alamat email administrator/staf yang valid.');
@@ -1256,13 +1275,16 @@ export const RoleModuleVisibilityPanel: React.FC<RoleModuleVisibilityPanelProps>
     }
 
     if (allowedAdminsList.some((a) => a.email.trim().toLowerCase() === cleanEmail)) {
-      triggerToast(`Email "${cleanEmail}" sudah terdaftar. Silakan ubah role pada tabel di bawah.`);
+      triggerToast(`Email "${cleanEmail}" sudah terdaftar. Silakan ubah role atau kata sandi pada tabel di bawah.`);
       return;
     }
 
-    if (cleanPin && cleanPin.length < 4) {
-      triggerToast('PIN / Password Login Admin minimal 4 karakter.');
-      return;
+    if (cleanPassword) {
+      const policy = validatePasswordPolicy(cleanPassword);
+      if (!policy.valid) {
+        triggerToast(policy.message);
+        return;
+      }
     }
 
     setIsSavingAdminPin(true);
@@ -1284,14 +1306,37 @@ export const RoleModuleVisibilityPanel: React.FC<RoleModuleVisibilityPanelProps>
         nextAdmins
       );
 
-      if (cleanPin) {
-        await updateAdminPinSecure(cleanEmail, cleanRole, cleanPin);
+      if (cleanPassword) {
+        const hashRes = await updateAdminPinSecure(cleanEmail, cleanRole, cleanPassword, {
+          isMasterUpdate: false,
+        });
+        if (!hashRes.success) {
+          triggerToast(hashRes.message || 'Gagal mengenkripsi & menyimpan kata sandi ke Supabase.');
+          return;
+        }
       }
 
+      const syncedHashMap = getCloudAdminPinHashMap();
       onUpdateConfig({
         ...companyConfig,
         allowedGoogleAdmins: nextAdmins,
         rolePermissions,
+        securitySettings: {
+          ...(companyConfig.securitySettings || {}),
+          requirePinForWebAccess:
+            companyConfig.securitySettings?.requirePinForWebAccess ?? true,
+          requirePinForAdminMode:
+            companyConfig.securitySettings?.requirePinForAdminMode ?? true,
+          adminPin: '',
+          defaultEmployeePin: '',
+          adminPinObfuscated: undefined,
+          adminPinConfigured: true,
+          adminPinHashMap: {
+            ...(companyConfig.securitySettings?.adminPinHashMap || {}),
+            ...syncedHashMap,
+          },
+          adminPinUpdatedAt: new Date().toISOString(),
+        },
       });
 
       setNewAdminForm({
@@ -1301,16 +1346,19 @@ export const RoleModuleVisibilityPanel: React.FC<RoleModuleVisibilityPanelProps>
         department: 'Human Resources & GA',
         accessPin: '',
       });
+      setShowNewAdminPassword(false);
 
       triggerToast(
-        `Akun staf "${cleanName}" (${cleanEmail}) dengan role "${cleanRole}" berhasil didaftarkan & disimpan ke Supabase!`
+        cleanPassword
+          ? `Akun staf "${cleanName}" (${cleanEmail}) role "${cleanRole}" & Kata Sandi terenkripsi berhasil disimpan ke Supabase!`
+          : `Akun staf "${cleanName}" (${cleanEmail}) role "${cleanRole}" berhasil didaftarkan. Atur Kata Sandi pada tabel di bawah.`
       );
 
       if (onLogAudit) {
         onLogAudit(
           'ADMIN_CREATE',
           'Hak Akses & Admin',
-          `Menambahkan akun email admin/staf resmi: ${cleanName} (${cleanEmail}) dengan role "${cleanRole}".`,
+          `Menambahkan akun email admin/staf resmi: ${cleanName} (${cleanEmail}) dengan role "${cleanRole}"${cleanPassword ? ' beserta Kata Sandi terenkripsi (PBKDF2)' : ''}.`,
           {
             targetId: newAcc.id,
             targetName: `${cleanName} (${cleanEmail})`,
@@ -1321,6 +1369,88 @@ export const RoleModuleVisibilityPanel: React.FC<RoleModuleVisibilityPanelProps>
       }
     } finally {
       setIsSavingAdminPin(false);
+    }
+  };
+
+  const handleOpenPasswordModal = (acc: GoogleAdminAccount) => {
+    setPasswordModalTarget(acc);
+    setModalNewPassword('');
+    setModalConfirmPassword('');
+    setShowModalPassword(false);
+    setModalPasswordError(null);
+  };
+
+  const handleSaveModalPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!passwordModalTarget) return;
+    setModalPasswordError(null);
+
+    const trimmed = modalNewPassword.trim();
+    const policy = validatePasswordPolicy(trimmed);
+    if (!policy.valid) {
+      setModalPasswordError(policy.message);
+      return;
+    }
+    if (trimmed !== modalConfirmPassword.trim()) {
+      setModalPasswordError('Konfirmasi Kata Sandi tidak cocok.');
+      return;
+    }
+
+    setIsUpdatingModalPassword(true);
+    try {
+      const targetEmail = passwordModalTarget.email.trim().toLowerCase();
+      const isMasterRoot = targetEmail === 'jpexakun7@gmail.com';
+      const saveRes = await updateAdminPinSecure(targetEmail, passwordModalTarget.role, trimmed, {
+        isMasterUpdate: isMasterRoot,
+      });
+      if (!saveRes.success) {
+        setModalPasswordError(saveRes.message || 'Gagal menyimpan Kata Sandi ke Supabase.');
+        return;
+      }
+
+      const syncedHashMap = getCloudAdminPinHashMap();
+      onUpdateConfig({
+        ...companyConfig,
+        securitySettings: {
+          ...(companyConfig.securitySettings || {}),
+          requirePinForWebAccess:
+            companyConfig.securitySettings?.requirePinForWebAccess ?? true,
+          requirePinForAdminMode:
+            companyConfig.securitySettings?.requirePinForAdminMode ?? true,
+          adminPin: '',
+          defaultEmployeePin: '',
+          adminPinObfuscated: undefined,
+          adminPinConfigured: true,
+          adminPinHashMap: {
+            ...(companyConfig.securitySettings?.adminPinHashMap || {}),
+            ...syncedHashMap,
+          },
+          adminPinUpdatedAt: new Date().toISOString(),
+        },
+      });
+
+      triggerToast(
+        `Kata Sandi untuk ${passwordModalTarget.name} (${targetEmail}) berhasil di-hash & disimpan ke Supabase!`
+      );
+
+      if (onLogAudit) {
+        onLogAudit(
+          'SETTINGS_MODIFIED',
+          'Hak Akses & Admin',
+          `Memperbarui Kata Sandi login terenkripsi (PBKDF2) untuk akun ${passwordModalTarget.name} (${targetEmail}, role: ${passwordModalTarget.role}).`,
+          {
+            targetId: passwordModalTarget.id,
+            targetName: `${passwordModalTarget.name} (${targetEmail})`,
+            severity: 'warning',
+          }
+        );
+      }
+
+      setPasswordModalTarget(null);
+      setModalNewPassword('');
+      setModalConfirmPassword('');
+    } finally {
+      setIsUpdatingModalPassword(false);
     }
   };
 
@@ -2314,29 +2444,70 @@ export const RoleModuleVisibilityPanel: React.FC<RoleModuleVisibilityPanelProps>
             </div>
 
             <div className="lg:col-span-3">
-              <label className="block font-bold text-slate-700 mb-1">
-                PIN / Password Login (Opsional)
-              </label>
-              <div className="flex items-center gap-2">
-                <input
-                  type="password"
-                  placeholder="Min. 4 karakter"
-                  maxLength={32}
-                  value={newAdminForm.accessPin}
-                  onChange={(e) =>
-                    setNewAdminForm((prev) => ({ ...prev, accessPin: e.target.value }))
-                  }
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 font-mono focus:outline-hidden focus:border-indigo-500"
-                />
+              <div className="flex items-center justify-between mb-1">
+                <label className="font-bold text-slate-700">
+                  Kata Sandi Login (Min. 6)
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const pwd = generateStrongPassword(10);
+                    setNewAdminForm((prev) => ({ ...prev, accessPin: pwd }));
+                    setShowNewAdminPassword(true);
+                  }}
+                  className="text-[10px] font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-0.5 cursor-pointer"
+                  title="Generate Kata Sandi kuat (Huruf, Angka & Simbol)"
+                >
+                  <RefreshCw className="w-2.5 h-2.5" />
+                  <span>Otomatis</span>
+                </button>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <div className="relative flex-1">
+                  <input
+                    type={showNewAdminPassword ? 'text' : 'password'}
+                    placeholder="Huruf+Angka+Simbol"
+                    maxLength={PASSWORD_MAX_LENGTH}
+                    value={newAdminForm.accessPin}
+                    onChange={(e) =>
+                      setNewAdminForm((prev) => ({
+                        ...prev,
+                        accessPin: e.target.value.slice(0, PASSWORD_MAX_LENGTH),
+                      }))
+                    }
+                    className="w-full pl-3 pr-8 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 font-mono focus:outline-hidden focus:border-indigo-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewAdminPassword((prev) => !prev)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    title={showNewAdminPassword ? 'Sembunyikan' : 'Tampilkan'}
+                  >
+                    {showNewAdminPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
                 <button
                   type="submit"
                   disabled={isSavingAdminPin}
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-extrabold flex items-center gap-1.5 shrink-0 shadow-xs cursor-pointer disabled:opacity-50"
+                  className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-extrabold flex items-center gap-1 shrink-0 shadow-xs cursor-pointer disabled:opacity-50"
                 >
                   <Plus className="w-4 h-4" />
                   <span>Tambah</span>
                 </button>
               </div>
+              {newAdminForm.accessPin.trim().length > 0 && (
+                <p
+                  className={`text-[10px] mt-1 font-medium ${
+                    validatePasswordPolicy(newAdminForm.accessPin.trim()).valid
+                      ? 'text-emerald-700'
+                      : 'text-amber-700'
+                  }`}
+                >
+                  {validatePasswordPolicy(newAdminForm.accessPin.trim()).valid
+                    ? '✓ Memenuhi syarat (akan di-hash sebelum disimpan)'
+                    : validatePasswordPolicy(newAdminForm.accessPin.trim()).message}
+                </p>
+              )}
             </div>
           </div>
         </form>
@@ -2439,24 +2610,50 @@ export const RoleModuleVisibilityPanel: React.FC<RoleModuleVisibilityPanelProps>
                       </td>
 
                       <td className="py-3 px-3 text-center">
-                        <span
-                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
-                            acc.status === 'active'
-                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                              : 'bg-rose-50 text-rose-700 border-rose-200'
-                          }`}
-                        >
+                        <div className="flex flex-col items-center gap-1">
                           <span
-                            className={`w-1.5 h-1.5 rounded-full ${
-                              acc.status === 'active' ? 'bg-emerald-500' : 'bg-rose-500'
+                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
+                              acc.status === 'active'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-rose-50 text-rose-700 border-rose-200'
                             }`}
-                          />
-                          {acc.status === 'active' ? 'Aktif' : 'Nonaktif'}
-                        </span>
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full ${
+                                acc.status === 'active' ? 'bg-emerald-500' : 'bg-rose-500'
+                              }`}
+                            />
+                            {acc.status === 'active' ? 'Aktif' : 'Nonaktif'}
+                          </span>
+                          {hasConfiguredAdminPasswordForEmail(acc.email) ||
+                          Boolean(
+                            companyConfig.securitySettings?.adminPinHashMap?.[
+                              acc.email.trim().toLowerCase()
+                            ]
+                          ) ? (
+                            <span className="text-[9px] font-semibold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-200">
+                              Sandi Terenkripsi
+                            </span>
+                          ) : (
+                            <span className="text-[9px] font-semibold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
+                              Sandi Belum Diatur
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       <td className="py-3 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
+                        <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenPasswordModal(acc)}
+                            className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold text-[11px] flex items-center gap-1 cursor-pointer"
+                            title={`Atur atau reset Kata Sandi login untuk ${acc.email}`}
+                          >
+                            <KeyRound className="w-3 h-3 text-amber-600" />
+                            <span>Kata Sandi</span>
+                          </button>
+
                           {onSwitchAdminUserRole && (
                             <button
                               type="button"
@@ -2517,6 +2714,159 @@ export const RoleModuleVisibilityPanel: React.FC<RoleModuleVisibilityPanelProps>
           </div>
         </div>
       </div>
+
+      {/* MODAL ATUR / UBAH KATA SANDI ADMIN PER AKUN */}
+      {passwordModalTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden animate-fade-in">
+            <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-900 text-white">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <KeyRound className="w-5 h-5 text-amber-400 shrink-0" />
+                <div className="min-w-0">
+                  <h3 className="font-bold text-sm truncate">
+                    Atur Kata Sandi Login Admin
+                  </h3>
+                  <p className="text-[11px] text-slate-300 truncate font-mono">
+                    {passwordModalTarget.email} ({passwordModalTarget.role})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPasswordModalTarget(null)}
+                className="text-slate-400 hover:text-white cursor-pointer shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveModalPassword} className="p-5 space-y-4 text-xs">
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="font-bold text-slate-700">
+                    Kata Sandi Baru *
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const pwd = generateStrongPassword(10);
+                        setModalNewPassword(pwd);
+                        setModalConfirmPassword(pwd);
+                        setShowModalPassword(true);
+                        setModalPasswordError(null);
+                      }}
+                      className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-1 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      <span>Buat Otomatis</span>
+                    </button>
+                    {modalNewPassword && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(modalNewPassword);
+                          triggerToast('Kata sandi sementara disalin ke clipboard.');
+                        }}
+                        className="text-[11px] font-bold text-emerald-700 hover:text-emerald-900 flex items-center gap-0.5 cursor-pointer"
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>Salin</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="relative">
+                  <input
+                    type={showModalPassword ? 'text' : 'password'}
+                    required
+                    maxLength={PASSWORD_MAX_LENGTH}
+                    placeholder="Contoh: Staf@2026!"
+                    value={modalNewPassword}
+                    onChange={(e) => {
+                      setModalNewPassword(e.target.value.slice(0, PASSWORD_MAX_LENGTH));
+                      setModalPasswordError(null);
+                    }}
+                    className="w-full pl-3.5 pr-9 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-mono text-slate-900 focus:outline-hidden focus:border-indigo-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowModalPassword((prev) => !prev)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    {showModalPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              {(() => {
+                const check = validatePasswordPolicy(modalNewPassword.trim());
+                return (
+                  <div className="grid grid-cols-2 gap-1.5 p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px]">
+                    <span className={`flex items-center gap-1 ${check.checks.minLength ? 'text-emerald-700 font-semibold' : 'text-slate-400'}`}>
+                      <Check className="w-3.5 h-3.5 shrink-0" /> Min. {PASSWORD_MIN_LENGTH} karakter
+                    </span>
+                    <span className={`flex items-center gap-1 ${check.checks.hasLetter ? 'text-emerald-700 font-semibold' : 'text-slate-400'}`}>
+                      <Check className="w-3.5 h-3.5 shrink-0" /> Huruf (A-Z / a-z)
+                    </span>
+                    <span className={`flex items-center gap-1 ${check.checks.hasNumber ? 'text-emerald-700 font-semibold' : 'text-slate-400'}`}>
+                      <Check className="w-3.5 h-3.5 shrink-0" /> Angka (0-9)
+                    </span>
+                    <span className={`flex items-center gap-1 ${check.checks.hasSymbol ? 'text-emerald-700 font-semibold' : 'text-slate-400'}`}>
+                      <Check className="w-3.5 h-3.5 shrink-0" /> Simbol (!@#$%^&*)
+                    </span>
+                  </div>
+                );
+              })()}
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">
+                  Konfirmasi Kata Sandi Baru *
+                </label>
+                <input
+                  type={showModalPassword ? 'text' : 'password'}
+                  required
+                  maxLength={PASSWORD_MAX_LENGTH}
+                  placeholder="Ketik ulang Kata Sandi baru"
+                  value={modalConfirmPassword}
+                  onChange={(e) => {
+                    setModalConfirmPassword(e.target.value.slice(0, PASSWORD_MAX_LENGTH));
+                    setModalPasswordError(null);
+                  }}
+                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-mono text-slate-900 focus:outline-hidden focus:border-indigo-500"
+                />
+              </div>
+
+              <p className="text-[11px] text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-xl p-2.5 leading-relaxed">
+                Kata sandi akan langsung di-hash secara kriptografis (PBKDF2) sebelum disimpan ke Supabase. Hak akses role <strong>{passwordModalTarget.role}</strong> tetap terjaga penuh.
+              </p>
+
+              {modalPasswordError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-medium">
+                  {modalPasswordError}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setPasswordModalTarget(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 font-bold hover:bg-slate-100 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={isUpdatingModalPassword}
+                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-xs cursor-pointer disabled:opacity-50"
+                >
+                  {isUpdatingModalPassword ? 'Mengenkripsi & Menyimpan...' : 'Simpan Kata Sandi'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* MODAL TAMBAH / EDIT ROLE KUSTOM BARU */}
       {isAddCustomRoleModalOpen && (

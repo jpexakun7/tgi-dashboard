@@ -157,6 +157,9 @@ import {
   sanitizeSafeText,
   validateNikKtp16Digits,
   isAdminSessionVerified,
+  validatePasswordPolicy,
+  PASSWORD_MIN_LENGTH,
+  PASSWORD_MAX_LENGTH,
 } from '../services/authSecurityService';
 import { supabase } from '../lib/supabase';
 import { validateImageFile, compressImage, compressVideoFrame } from '../utils/imageUtils';
@@ -1528,20 +1531,21 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
 
     const cleanCurrentPassword = passwordForm.currentPassword.trim();
     if (!cleanCurrentPassword) {
-      setPasswordChangeError('Mohon masukkan Kata Sandi / PIN saat ini.');
+      setPasswordChangeError('Mohon masukkan Kata Sandi saat ini.');
       return;
     }
     const cleanNewPassword = passwordForm.newPassword.trim();
-    if (cleanNewPassword.length < 6) {
-      setPasswordChangeError('Kata Sandi / PIN baru wajib minimal 6 karakter/digit demi keamanan akun.');
+    const policy = validatePasswordPolicy(cleanNewPassword);
+    if (!policy.valid) {
+      setPasswordChangeError(policy.message);
       return;
     }
     if (cleanNewPassword !== passwordForm.confirmPassword.trim()) {
-      setPasswordChangeError('Konfirmasi Kata Sandi / PIN baru tidak cocok. Silakan periksa kembali.');
+      setPasswordChangeError('Konfirmasi Kata Sandi baru tidak cocok. Silakan periksa kembali.');
       return;
     }
     if (cleanNewPassword === cleanCurrentPassword) {
-      setPasswordChangeError('Kata Sandi / PIN baru harus berbeda dari Kata Sandi saat ini.');
+      setPasswordChangeError('Kata Sandi baru harus berbeda dari Kata Sandi saat ini.');
       return;
     }
 
@@ -1557,7 +1561,7 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
         (fallbackPin && fallbackPin !== '••••' && cleanCurrentPassword === fallbackPin);
 
       if (!isPinVerified) {
-        setPasswordChangeError('Kata Sandi / PIN saat ini tidak sesuai dengan kredensial akun Anda.');
+        setPasswordChangeError('Kata Sandi saat ini tidak sesuai dengan kredensial akun Anda.');
         setIsUpdatingPassword(false);
         return;
       }
@@ -1578,11 +1582,19 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
         console.warn('Supabase Auth session update note:', authUpdateErr?.message);
       }
 
-      await updateEmployeePinSecure(currentEmployee.id, cleanNewPassword);
+      const updateRes = await updateEmployeePinSecure(currentEmployee.id, cleanNewPassword);
+      if (!updateRes.success) {
+        setPasswordChangeError(updateRes.message || 'Gagal menyimpan Kata Sandi baru.');
+        setIsUpdatingPassword(false);
+        return;
+      }
 
       const updatedEmployee: Employee = {
         ...currentEmployee,
         accessPin: '••••',
+        accessPinHash: updateRes.scopedHash,
+        accessPinUniversalHash: updateRes.universalHash,
+        accessPinObfuscated: undefined,
       };
       onUpdateProfile(updatedEmployee);
 
@@ -1593,8 +1605,8 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
       });
       setPasswordChangeSuccess(
         supabaseAuthUpdated
-          ? 'Kata Sandi berhasil dienkripsi (SHA-256 / Bcrypt) dan diperbarui di Supabase Auth!'
-          : 'Kata Sandi / PIN Akses berhasil dienkripsi (SHA-256) dan disinkronkan secara aman ke database Supabase!'
+          ? 'Kata Sandi berhasil di-hash (PBKDF2 / Bcrypt) dan diperbarui di Supabase!'
+          : 'Kata Sandi berhasil di-hash (PBKDF2) dan disinkronkan secara aman ke database Supabase!'
       );
       setTimeout(() => setPasswordChangeSuccess(null), 6000);
     } catch (err: any) {
@@ -6966,17 +6978,21 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
                   <label className="block font-bold text-slate-700 mb-1.5">
-                    Kata Sandi / PIN Saat Ini <span className="text-rose-500">*</span>
+                    Kata Sandi Saat Ini <span className="text-rose-500">*</span>
                   </label>
                   <div className="relative">
                     <input
                       type={showPasswordText ? 'text' : 'password'}
                       required
+                      maxLength={PASSWORD_MAX_LENGTH}
                       value={passwordForm.currentPassword}
                       onChange={(e) =>
-                        setPasswordForm({ ...passwordForm, currentPassword: e.target.value })
+                        setPasswordForm({
+                          ...passwordForm,
+                          currentPassword: e.target.value.slice(0, PASSWORD_MAX_LENGTH),
+                        })
                       }
-                      placeholder="Masukkan password saat ini"
+                      placeholder="Masukkan kata sandi saat ini"
                       className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-amber-500 focus:outline-hidden font-mono"
                     />
                   </div>
@@ -6987,23 +7003,27 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
 
                 <div>
                   <label className="block font-bold text-slate-700 mb-1.5">
-                    Kata Sandi / PIN Baru <span className="text-rose-500">*</span>
+                    Kata Sandi Baru <span className="text-rose-500">*</span>
                   </label>
                   <div className="relative">
                     <input
                       type={showPasswordText ? 'text' : 'password'}
                       required
-                      minLength={6}
+                      minLength={PASSWORD_MIN_LENGTH}
+                      maxLength={PASSWORD_MAX_LENGTH}
                       value={passwordForm.newPassword}
                       onChange={(e) =>
-                        setPasswordForm({ ...passwordForm, newPassword: e.target.value })
+                        setPasswordForm({
+                          ...passwordForm,
+                          newPassword: e.target.value.slice(0, PASSWORD_MAX_LENGTH),
+                        })
                       }
-                      placeholder="Minimal 6 karakter / angka"
+                      placeholder="Contoh: Tgi@2026! (Min. 6 kar)"
                       className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-amber-500 focus:outline-hidden font-mono"
                     />
                   </div>
                   <span className="text-[10px] text-slate-400 mt-1 block">
-                    Minimal 6 karakter (kombinasi angka/huruf didukung)
+                    Min. {PASSWORD_MIN_LENGTH} karakter: wajib Huruf, Angka, &amp; Simbol
                   </span>
                 </div>
 
@@ -7015,10 +7035,14 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
                     <input
                       type={showPasswordText ? 'text' : 'password'}
                       required
-                      minLength={6}
+                      minLength={PASSWORD_MIN_LENGTH}
+                      maxLength={PASSWORD_MAX_LENGTH}
                       value={passwordForm.confirmPassword}
                       onChange={(e) =>
-                        setPasswordForm({ ...passwordForm, confirmPassword: e.target.value })
+                        setPasswordForm({
+                          ...passwordForm,
+                          confirmPassword: e.target.value.slice(0, PASSWORD_MAX_LENGTH),
+                        })
                       }
                       placeholder="Ulangi kata sandi baru"
                       className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-amber-500 focus:outline-hidden font-mono"
@@ -7030,11 +7054,31 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
                 </div>
               </div>
 
+              {passwordForm.newPassword.trim().length > 0 && (() => {
+                const pwdCheck = validatePasswordPolicy(passwordForm.newPassword.trim());
+                return (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px]">
+                    <span className={`flex items-center gap-1 ${pwdCheck.checks.minLength ? 'text-emerald-700 font-semibold' : 'text-slate-400'}`}>
+                      <Check className="w-3.5 h-3.5 shrink-0" /> Min. {PASSWORD_MIN_LENGTH} karakter
+                    </span>
+                    <span className={`flex items-center gap-1 ${pwdCheck.checks.hasLetter ? 'text-emerald-700 font-semibold' : 'text-slate-400'}`}>
+                      <Check className="w-3.5 h-3.5 shrink-0" /> Huruf
+                    </span>
+                    <span className={`flex items-center gap-1 ${pwdCheck.checks.hasNumber ? 'text-emerald-700 font-semibold' : 'text-slate-400'}`}>
+                      <Check className="w-3.5 h-3.5 shrink-0" /> Angka
+                    </span>
+                    <span className={`flex items-center gap-1 ${pwdCheck.checks.hasSymbol ? 'text-emerald-700 font-semibold' : 'text-slate-400'}`}>
+                      <Check className="w-3.5 h-3.5 shrink-0" /> Simbol
+                    </span>
+                  </div>
+                );
+              })()}
+
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-slate-100">
                 <div className="flex items-center gap-2 text-[11px] text-slate-500">
                   <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                   <span>
-                    Perubahan password langsung berlaku untuk login Portal Karyawan berikutnya dan disinkronkan ke Supabase.
+                    Kata sandi di-hash PBKDF2 sebelum disimpan ke Supabase &amp; langsung berlaku untuk login berikutnya.
                   </span>
                 </div>
                 <button
@@ -7657,7 +7701,7 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
                     setSwitchPinError(null);
                   } else {
                     setSwitchPinError(
-                      `PIN salah untuk akun ${pendingSwitchEmp.fullName} (${pendingSwitchEmp.nik})!`
+                      `Kata Sandi salah untuk akun ${pendingSwitchEmp.fullName} (${pendingSwitchEmp.nik})!`
                     );
                   }
                 }}
@@ -7687,19 +7731,19 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Masukkan PIN / Password Akun {pendingSwitchEmp.fullName}:
+                    Masukkan Kata Sandi Akun {pendingSwitchEmp.fullName}:
                   </label>
                   <input
                     type="password"
                     value={switchPinInput}
                     onChange={(e) => {
-                      setSwitchPinInput(e.target.value);
+                      setSwitchPinInput(e.target.value.slice(0, PASSWORD_MAX_LENGTH));
                       setSwitchPinError(null);
                     }}
-                    placeholder="Masukkan PIN khusus akun karyawan ini"
+                    placeholder="Masukkan Kata Sandi akun karyawan ini"
                     autoFocus
-                    maxLength={12}
-                    className="w-full px-3 py-2.5 text-center font-mono text-base font-bold tracking-widest bg-slate-50 border border-slate-300 rounded-xl focus:outline-hidden focus:border-amber-600"
+                    maxLength={PASSWORD_MAX_LENGTH}
+                    className="w-full px-3 py-2.5 font-mono text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-hidden focus:border-amber-600"
                   />
                 </div>
 

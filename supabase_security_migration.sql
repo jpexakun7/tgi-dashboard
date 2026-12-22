@@ -8,10 +8,11 @@
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 -- 2. Buat tabel kredensial aman (hanya dapat diakses oleh fungsi SECURITY DEFINER)
+-- Mendukung role standar maupun role kustom RBAC
 CREATE TABLE IF NOT EXISTS public.app_auth_credentials (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   email TEXT UNIQUE NOT NULL,
-  role TEXT NOT NULL DEFAULT 'Admin' CHECK (role IN ('Super Admin', 'HR Admin', 'Finance', 'Employee')),
+  role TEXT NOT NULL DEFAULT 'Super Admin',
   secret_hash TEXT NOT NULL,
   employee_id TEXT,
   is_active BOOLEAN NOT NULL DEFAULT true,
@@ -19,6 +20,9 @@ CREATE TABLE IF NOT EXISTS public.app_auth_credentials (
   locked_until TIMESTAMPTZ,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Pastikan constraint role lama (statis) dilepas agar mendukung Role Kustom RBAC
+ALTER TABLE public.app_auth_credentials DROP CONSTRAINT IF EXISTS app_auth_credentials_role_check;
 
 -- Aktifkan RLS ketat pada tabel kredensial (Tidak boleh dibaca langsung dari client API)
 ALTER TABLE public.app_auth_credentials ENABLE ROW LEVEL SECURITY;
@@ -405,7 +409,7 @@ BEGIN
 END;
 $$;
 
--- 8. Fungsi RPC Pengaturan / Pembaruan Kredensial Admin & PIN Karyawan (Disimpan sebagai Bcrypt Hash)
+-- 8. Fungsi RPC Pengaturan / Pembaruan Kredensial Kata Sandi Admin & Karyawan (Disimpan sebagai Bcrypt Hash)
 CREATE OR REPLACE FUNCTION public.set_admin_credential(
   p_email TEXT,
   p_role TEXT,
@@ -416,16 +420,24 @@ LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
 AS $$
+DECLARE
+  v_secret TEXT := trim(coalesce(p_new_secret, ''));
 BEGIN
-  IF length(trim(p_new_secret)) < 4 THEN
-    RETURN jsonb_build_object('success', false, 'message', 'PIN/Password minimal 4 karakter.');
+  IF length(v_secret) < 6
+     OR v_secret !~ '[A-Za-z]'
+     OR v_secret !~ '[0-9]'
+     OR v_secret !~ '[^A-Za-z0-9[:space:]]' THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'message', 'Kata sandi Admin minimal 6 karakter dan wajib mengandung huruf, angka, serta simbol.'
+    );
   END IF;
 
   INSERT INTO public.app_auth_credentials (email, role, secret_hash, updated_at)
   VALUES (
     lower(trim(p_email)),
-    coalesce(p_role, 'Super Admin'),
-    crypt(p_new_secret, gen_salt('bf', 10)),
+    coalesce(nullif(trim(p_role), ''), 'Super Admin'),
+    crypt(v_secret, gen_salt('bf', 10)),
     NOW()
   )
   ON CONFLICT (email) DO UPDATE
@@ -449,14 +461,22 @@ LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
 AS $$
+DECLARE
+  v_secret TEXT := trim(coalesce(p_new_pin, ''));
 BEGIN
-  IF length(trim(p_new_pin)) < 4 THEN
-    RETURN jsonb_build_object('success', false, 'message', 'PIN Karyawan minimal 4 digit.');
+  IF length(v_secret) < 6
+     OR v_secret !~ '[A-Za-z]'
+     OR v_secret !~ '[0-9]'
+     OR v_secret !~ '[^A-Za-z0-9[:space:]]' THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'message', 'Kata sandi Karyawan minimal 6 karakter dan wajib mengandung huruf, angka, serta simbol.'
+    );
   END IF;
 
   UPDATE public.employees
   SET
-    access_pin_hash = crypt(trim(p_new_pin), gen_salt('bf', 10)),
+    access_pin_hash = crypt(v_secret, gen_salt('bf', 10)),
     access_pin = NULL,
     updated_at = NOW()
   WHERE id = p_employee_id;

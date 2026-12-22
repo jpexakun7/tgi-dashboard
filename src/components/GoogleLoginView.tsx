@@ -39,7 +39,8 @@ import { parseGoogleJwt, isGoogleGsiAvailable } from '../utils/googleAuth';
 import {
   isOfficialAdminEmail,
   verifyAdminLoginSecure,
-  OFFICIAL_ADMIN_EMAILS,
+  getMappedAdminRoleByEmail,
+  PASSWORD_MAX_LENGTH,
 } from '../services/authSecurityService';
 
 interface GoogleLoginViewProps {
@@ -250,7 +251,7 @@ export const GoogleLoginView: React.FC<GoogleLoginViewProps> = ({
       setIsProcessing(false);
       setCustomEmail(normalizedEmail);
       setActiveTab('custom');
-      setLoginError('Silakan masukkan PIN / Kata Sandi Admin untuk memverifikasi sesi Anda.');
+      setLoginError('Silakan masukkan Kata Sandi Admin untuk memverifikasi sesi Anda.');
       return;
     }
 
@@ -319,7 +320,7 @@ export const GoogleLoginView: React.FC<GoogleLoginViewProps> = ({
     setLoginError(null);
   };
 
-  // Custom Form Submit with Mandatory Admin PIN Verification
+  // Custom Form Submit with Mandatory Admin Password Verification
   const handleCustomSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!customEmail) return;
@@ -329,15 +330,20 @@ export const GoogleLoginView: React.FC<GoogleLoginViewProps> = ({
       return;
     }
     if (!customPin.trim()) {
-      setLoginError('Masukkan PIN atau Kata Sandi Admin terlebih dahulu.');
+      setLoginError('Masukkan Kata Sandi Admin terlebih dahulu.');
       return;
     }
+    const matched = allowedAdmins.find(
+      (a) => a.email.trim().toLowerCase() === normalizedEmail
+    );
+    const mappedRole =
+      matched?.role || getMappedAdminRoleByEmail(normalizedEmail) || 'Super Admin';
     setIsProcessing(true);
     setLoginError(null);
     try {
-      const verifyRes = await verifyAdminLoginSecure(normalizedEmail, customPin.trim(), 'Super Admin');
+      const verifyRes = await verifyAdminLoginSecure(normalizedEmail, customPin.trim(), mappedRole);
       if (!verifyRes.authenticated) {
-        setLoginError(verifyRes.message || 'PIN / Kata Sandi Admin tidak sesuai.');
+        setLoginError(verifyRes.message || 'Kata Sandi Admin tidak sesuai.');
         setIsProcessing(false);
         return;
       }
@@ -459,11 +465,11 @@ export const GoogleLoginView: React.FC<GoogleLoginViewProps> = ({
                 <p className="text-xs font-bold text-white flex items-center gap-2 flex-wrap">
                   <span>Portal Layanan Mandiri Karyawan (Self-Service)</span>
                   <span className="text-[10px] bg-amber-500/20 text-amber-300 px-1.5 py-0.5 rounded border border-amber-500/30 font-semibold">
-                    Verifikasi PIN / NIK
+                    Verifikasi NIK &amp; Kata Sandi
                   </span>
                 </p>
                 <p className="text-[11px] text-slate-300 mt-0.5">
-                  Akses slip gaji, pengajuan cuti & izin, klaim lembur, dan profil pribadi dengan verifikasi NIK & PIN.
+                  Akses slip gaji, pengajuan cuti &amp; izin, klaim lembur, dan profil pribadi dengan verifikasi NIK &amp; Kata Sandi.
                 </p>
               </div>
             </div>
@@ -850,13 +856,13 @@ export const GoogleLoginView: React.FC<GoogleLoginViewProps> = ({
               </div>
             )}
 
-            {/* TAB 3: CUSTOM EMAIL + PIN FORM */}
+            {/* TAB 3: CUSTOM EMAIL + PASSWORD FORM */}
             {activeTab === 'custom' && (
               <form onSubmit={handleCustomSignIn} className="space-y-3.5">
                 <div className="p-4 rounded-xl bg-slate-900/90 border border-slate-700/80 space-y-3">
                   <div className="flex items-center gap-2 text-xs font-semibold text-white">
                     <Mail className="w-4 h-4 text-amber-400" />
-                    <span>Verifikasi Email & PIN Admin Resmi</span>
+                    <span>Verifikasi Email &amp; Kata Sandi Admin Resmi</span>
                   </div>
 
                   <div className="space-y-2.5">
@@ -882,16 +888,16 @@ export const GoogleLoginView: React.FC<GoogleLoginViewProps> = ({
 
                     <div>
                       <label className="block text-[11px] text-slate-300 mb-1 font-medium">
-                        PIN / Kata Sandi Admin <span className="text-rose-400">*</span>
+                        Kata Sandi Admin <span className="text-rose-400">*</span>
                       </label>
                       <input
                         type="password"
                         required
-                        maxLength={32}
-                        placeholder="Masukkan PIN / Kata Sandi Admin"
+                        maxLength={PASSWORD_MAX_LENGTH}
+                        placeholder="Masukkan Kata Sandi Admin"
                         value={customPin}
-                        onChange={(e) => setCustomPin(e.target.value.slice(0, 32))}
-                        className="w-full px-3 py-2 text-xs bg-slate-800 border border-slate-700 rounded-lg text-white placeholder-slate-500 focus:outline-hidden focus:border-amber-500 font-mono tracking-widest"
+                        onChange={(e) => setCustomPin(e.target.value.slice(0, PASSWORD_MAX_LENGTH))}
+                        className="w-full px-3 py-2 text-xs bg-slate-800 border border-slate-700 rounded-lg text-white placeholder-slate-500 focus:outline-hidden focus:border-amber-500 font-mono"
                       />
                     </div>
                   </div>
@@ -903,7 +909,7 @@ export const GoogleLoginView: React.FC<GoogleLoginViewProps> = ({
                     disabled={isProcessing || !customEmail || !customPin}
                     className="flex-1 py-2.5 px-4 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-600 hover:from-amber-400 hover:to-yellow-500 text-neutral-950 font-semibold font-bold text-xs transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-amber-700/30 disabled:opacity-50"
                   >
-                    <span>{isProcessing ? 'Memverifikasi...' : 'Verifikasi PIN & Masuk'}</span>
+                    <span>{isProcessing ? 'Memverifikasi...' : 'Verifikasi Kata Sandi & Masuk'}</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
 

@@ -1896,17 +1896,64 @@ export default function App() {
     }
   };
 
-  const handleAdminUnlockSuccess = () => {
-    const targetEmail =
-      adminUser?.email || companyConfig.adminGoogleEmail || 'jpexakun7@gmail.com';
+  const handleAdminUnlockSuccess = (authenticatedAdmin?: GoogleAdminUser) => {
+    const targetEmail = (
+      authenticatedAdmin?.email ||
+      adminUser?.email ||
+      companyConfig.adminGoogleEmail ||
+      'jpexakun7@gmail.com'
+    )
+      .trim()
+      .toLowerCase();
     markAdminSessionVerified(targetEmail);
     setIsAdminUnlocked(true);
+
+    const matchedAdm = (companyConfig.allowedGoogleAdmins || []).find(
+      (a) => a.email.trim().toLowerCase() === targetEmail
+    );
+    const matchedEmp = employees.find(
+      (e) => (e.email || '').trim().toLowerCase() === targetEmail
+    );
+    const resolvedRole =
+      matchedAdm?.role ||
+      authenticatedAdmin?.role ||
+      getMappedAdminRoleByEmail(targetEmail) ||
+      'Super Admin';
+
+    const nextAdminUser: GoogleAdminUser = {
+      id: matchedAdm?.id || authenticatedAdmin?.id || `gadmin-${Date.now()}`,
+      email: matchedAdm?.email || targetEmail,
+      name:
+        matchedAdm?.name ||
+        authenticatedAdmin?.name ||
+        matchedEmp?.fullName ||
+        targetEmail.split('@')[0].replace(/[._-]/g, ' '),
+      picture:
+        matchedAdm?.avatarUrl ||
+        authenticatedAdmin?.picture ||
+        matchedEmp?.avatarUrl ||
+        `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(targetEmail)}`,
+      role: resolvedRole,
+      lastLogin: new Date().toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+      phone: matchedAdm?.phone || authenticatedAdmin?.phone || matchedEmp?.phone,
+    };
+
+    setAdminUser(nextAdminUser);
+    try {
+      localStorage.setItem('tgi_admin_google_user', JSON.stringify(nextAdminUser));
+    } catch (e) {
+      console.error(e);
+    }
+
     setDashboardMode('admin');
     setIsAdminAuthModalOpen(false);
     logActivity(
       'LOGIN_ACTIVITY',
       'Autentikasi',
-      'Akses HR & Payroll Admin berhasil dibuka menggunakan verifikasi PIN / Kredensial Admin.',
+      `Akses Panel Admin (${resolvedRole}) berhasil dibuka oleh ${targetEmail} melalui verifikasi Kata Sandi terenkripsi.`,
       { severity: 'info' }
     );
   };

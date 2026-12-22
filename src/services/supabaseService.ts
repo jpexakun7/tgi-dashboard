@@ -625,20 +625,15 @@ export function employeeToDb(emp: Employee) {
         return Boolean(
           emp.accessPin === '••••' ||
             emp.accessPinHash ||
-            emp.accessPinUniversalHash ||
-            emp.accessPinObfuscated
+            emp.accessPinUniversalHash
         );
       })(),
       _accessPinHash: emp.accessPinHash || undefined,
       _accessPinUniversalHash: emp.accessPinUniversalHash || undefined,
-      _accessPinObfuscated:
-        emp.accessPinObfuscated ||
-        (effectivePin ? obfuscateSensitiveField(effectivePin) : undefined),
       _systemAdminPinHashMap:
         Object.keys(getCloudAdminPinHashMap()).length > 0
           ? getCloudAdminPinHashMap()
           : undefined,
-      _systemAdminPinObfuscated: getCloudAdminPinObfuscated() || undefined,
       _ktpPhotoUrl: emp.ktpPhotoUrl || null,
       _ktpNumber: emp.ktpNumber || undefined,
       _ktpUploadedAt: emp.ktpUploadedAt || undefined,
@@ -5024,26 +5019,34 @@ export async function fetchCompanyConfigFromSupabase(): Promise<Partial<CompanyC
 export async function upsertCompanyConfigToSupabase(config: CompanyConfig): Promise<boolean> {
   try {
     const cloudHashMap = getCloudAdminPinHashMap();
-    const cloudObfuscated = getCloudAdminPinObfuscated();
     const hasCloudPin = Object.keys(cloudHashMap).length > 0;
+    const sanitizedAdmins = (config.allowedGoogleAdmins || []).map((adm) => {
+      const copy = { ...adm };
+      delete copy.accessPin;
+      return copy;
+    });
+    const mergedSecurity = {
+      requirePinForWebAccess: config.securitySettings?.requirePinForWebAccess ?? true,
+      requirePinForAdminMode: config.securitySettings?.requirePinForAdminMode ?? true,
+      ...config.securitySettings,
+      adminPin: '',
+      defaultEmployeePin: '',
+      ...(hasCloudPin
+        ? {
+            adminPinConfigured: true,
+            adminPinHashMap: {
+              ...(config.securitySettings?.adminPinHashMap || {}),
+              ...cloudHashMap,
+            },
+          }
+        : {}),
+    };
+    delete mergedSecurity.adminPinObfuscated;
+
     const mergedConfig: CompanyConfig = {
       ...config,
-      securitySettings: {
-        requirePinForWebAccess: config.securitySettings?.requirePinForWebAccess ?? true,
-        requirePinForAdminMode: config.securitySettings?.requirePinForAdminMode ?? true,
-        ...config.securitySettings,
-        ...(hasCloudPin
-          ? {
-              adminPinConfigured: true,
-              adminPinHashMap: {
-                ...(config.securitySettings?.adminPinHashMap || {}),
-                ...cloudHashMap,
-              },
-              adminPinObfuscated:
-                cloudObfuscated || config.securitySettings?.adminPinObfuscated || undefined,
-            }
-          : {}),
-      },
+      allowedGoogleAdmins: sanitizedAdmins,
+      securitySettings: mergedSecurity,
     };
     const { error } = await supabase.from('company_settings').upsert(
       {
